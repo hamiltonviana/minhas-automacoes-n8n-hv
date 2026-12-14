@@ -825,7 +825,7 @@
         "jsonHeaders": "{\"apikey\": \"<SUPABASE_ANON_KEY>\", \"Content-Type\": \"application/json\"}",
         "sendBody": true,
         "specifyBody": "json",
-        "jsonBody": "={{ JSON.stringify({ p_org: \"<ORGANIZATION_ID>\", p_contact: $('Aguardar Delay Humano').item.json.contact_id, p_session: \"4bff8eed-ec5c-40c7-a114-614bb28fd1d2\" }) }}",
+        "jsonBody": "={{ JSON.stringify({ p_org: \"<ORGANIZATION_ID>\", p_contact: $('Aguardar Delay Humano').item.json.contact_id, p_session: \"<CRM_CANAL_ID>\" }) }}",
         "options": {}
       },
       "credentials": {
@@ -884,7 +884,7 @@
         "jsonHeaders": "{\"apikey\": \"<SUPABASE_ANON_KEY>\", \"Content-Type\": \"application/json\", \"Prefer\": \"return=representation\"}",
         "sendBody": true,
         "specifyBody": "json",
-        "jsonBody": "={{ JSON.stringify({ organization_id: \"<ORGANIZATION_ID>\", conversation_id: $('CRM - Abrir Conversa').item.json.conversation_id, channel_session_id: \"4bff8eed-ec5c-40c7-a114-614bb28fd1d2\", contact_id: $('Aguardar Delay Humano').item.json.contact_id, type: \"text\", direction: \"outbound\", status: \"sent\", body: $('Aguardar Delay Humano').item.json.mensagem_enviada, external_id: String($json.id || ($json.key && $json.key.id) || $json.messageId || ''), sent_via: \"automation\" }) }}",
+        "jsonBody": "={{ JSON.stringify({ organization_id: \"<ORGANIZATION_ID>\", conversation_id: $('CRM - Abrir Conversa').item.json.conversation_id, channel_session_id: \"<CRM_CANAL_ID>\", contact_id: $('Aguardar Delay Humano').item.json.contact_id, type: \"text\", direction: \"outbound\", status: \"sent\", body: $('Aguardar Delay Humano').item.json.mensagem_enviada, external_id: String($json.id || ($json.key && $json.key.id) || $json.messageId || ''), sent_via: \"automation\" }) }}",
         "options": {}
       },
       "credentials": {
@@ -1109,7 +1109,7 @@
         "jsonHeaders": "{\"apikey\": \"<SUPABASE_ANON_KEY>\"}",
         "sendBody": true,
         "specifyBody": "json",
-        "jsonBody": "={{ JSON.stringify({ p_channel: \"4bff8eed-ec5c-40c7-a114-614bb28fd1d2\" }) }}",
+        "jsonBody": "={{ JSON.stringify({ p_channel: \"<CRM_CANAL_ID>\" }) }}",
         "options": {}
       },
       "credentials": {
@@ -1258,17 +1258,17 @@
         "genericAuthType": "httpHeaderAuth",
         "sendHeaders": true,
         "specifyHeaders": "json",
-        "jsonHeaders": "{\"X-Goog-FieldMask\": \"regularOpeningHours,utcOffsetMinutes\"}",
+        "jsonHeaders": "{\"X-Goog-FieldMask\": \"regularOpeningHours,utcOffsetMinutes,formattedAddress,websiteUri\"}",
         "options": {}
       },
-      "onError": "continueRegularOutput",
-      "alwaysOutputData": true,
       "credentials": {
         "httpHeaderAuth": {
           "id": "rniLk5dhMIXIEVas",
           "name": "Google Places API Key (OAMG)"
         }
-      }
+      },
+      "onError": "continueRegularOutput",
+      "alwaysOutputData": true
     },
     {
       "id": "31f760d9-c07d-4614-b0db-f75965c7de3a",
@@ -1281,7 +1281,7 @@
       ],
       "parameters": {
         "mode": "runOnceForEachItem",
-        "jsCode": "// consulta feita na hora do envio: junta o horário do GMN (Places API) ao lead e atualiza o cache em contacts.source_metadata.horario_gmn\nconst lead = $('GMN - Pegar 1º da Fila').first().json;\nconst r = $json || {};\nconst roh = r.regularOpeningHours || null;\nconst erro = r.error ? String((r.error && r.error.message) || r.error) : '';\nconst horario = { periods: (roh && roh.periods) || [], descricao: (roh && roh.weekdayDescriptions) || [], utc_offset_min: r.utcOffsetMinutes ?? null, fonte: 'places_v1', buscado_em: new Date().toISOString() };\nconst meta = Object.assign({}, lead._source_metadata_raw || {}, { horario_gmn: horario });\n// se a consulta falhar, segue com o horário já salvo (WF00 ou consulta anterior); sem nenhum, decide pelo nicho\nreturn { json: Object.assign({}, lead, { horario_gmn: erro ? (lead.horario_gmn || null) : horario, gmn_resposta_ok: !erro, gmn_erro: erro, patch_body: JSON.stringify({ source_metadata: meta }) }) };"
+        "jsCode": "// consulta feita na hora do envio: junta o horário do GMN (Places API) ao lead e atualiza o cache em contacts.source_metadata.horario_gmn (e endereco/site)\nconst lead = $('GMN - Pegar 1º da Fila').first().json;\nconst r = $json || {};\nconst roh = r.regularOpeningHours || null;\nconst erro = r.error ? String((r.error && r.error.message) || r.error) : '';\nconst horario = { periods: (roh && roh.periods) || [], descricao: (roh && roh.weekdayDescriptions) || [], utc_offset_min: r.utcOffsetMinutes ?? null, fonte: 'places_v1', buscado_em: new Date().toISOString() };\nconst extra = {};\nif (!erro && r.formattedAddress) extra.endereco = String(r.formattedAddress);\nif (!erro && r.websiteUri) { try { extra.site = new URL(r.websiteUri).hostname.replace(/^www\\./, ''); } catch (e) { extra.site = String(r.websiteUri); } }\nconst meta = Object.assign({}, lead._source_metadata_raw || {}, { horario_gmn: horario }, extra);\n// se a consulta falhar, segue com o horário já salvo (WF00 ou consulta anterior); sem nenhum, decide pelo nicho\nreturn { json: Object.assign({}, lead, { horario_gmn: erro ? (lead.horario_gmn || null) : horario, endereco: extra.endereco || null, gmn_resposta_ok: !erro, gmn_erro: erro, patch_body: JSON.stringify({ source_metadata: meta }) }) };"
       }
     },
     {
@@ -1343,14 +1343,14 @@
         "jsonBody": "={{ $json.patch_body }}",
         "options": {}
       },
-      "onError": "continueRegularOutput",
-      "alwaysOutputData": true,
       "credentials": {
         "httpHeaderAuth": {
           "id": "hLo1AcqYC7KJlPzN",
           "name": "Supabase CRM OAMG - Service Role (Authorization)"
         }
-      }
+      },
+      "onError": "continueRegularOutput",
+      "alwaysOutputData": true
     },
     {
       "id": "746c36c7-b8b7-4166-8884-890a5da79296",
@@ -1978,11 +1978,11 @@
   "settings": {
     "executionOrder": "v1",
     "binaryMode": "separate",
+    "availableInMCP": true,
     "timezone": "America/Sao_Paulo"
   },
   "meta": {
-    "exportado_em": "2026-11-11",
-    "n8n_workflow_id": "Au0G6mZZkUaeBGgs",
-    "versao_ativa": "7129fa75-7828-4b45-ad8d-dea153428405"
+    "exportado_em": "2026-12-14",
+    "ativo": true
   }
 }

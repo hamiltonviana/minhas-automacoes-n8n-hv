@@ -1,0 +1,1118 @@
+{
+  "name": "Máquina_Clientes_WF01-API_Disparo_API_Oficial_Meta_by_Claude_code_v1",
+  "nodes": [
+    {
+      "id": "api-nota",
+      "name": "NOTA - WF01-API",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        -1300,
+        -120
+      ],
+      "parameters": {
+        "width": 760,
+        "height": 260,
+        "content": "## WF01-API — prospecção pela API oficial (+55 11 92730-3568)\nTemplate aprovado `prospeccao_ajuste_perfil_v1`: {{1}} = 'equipe <negócio>' e {{2}} = um FATO do Google (menos de 50 avaliações ou nota abaixo de 4,3). Lead sem fato não recebe.\n\n**MODO producao desde 23/11/2026** (nó 'Escolher Lead'; 'simulacao' só manda prévia pro 5554).\nCadência aprovada: 20/dia em 24/11 e +5 por dia útil, teto 40 até a avaliação de sexta 27/11. Cron a cada 2 min; 9h-11h50 e 14h-17h50.\n**Trava de qualidade:** antes de cada envio consulta a Meta; se a qualidade não for verde (ou o número for sinalizado/restrito) NÃO envia e avisa o Hamilton no 5554 (1x por dia).\nRespostas caem no CRM pelo WF01b-API."
+      }
+    },
+    {
+      "id": "api-sched",
+      "name": "Disparo - Schedule",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.2,
+      "position": [
+        -1300,
+        300
+      ],
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "cronExpression",
+              "expression": "*/2 9-11,14-17 * * 1-5"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "api-manual",
+      "name": "Teste Manual",
+      "type": "n8n-nodes-base.manualTrigger",
+      "typeVersion": 1,
+      "position": [
+        -1300,
+        560
+      ],
+      "parameters": {}
+    },
+    {
+      "id": "api-guarda",
+      "name": "Guarda - Números do Dia",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        -1080,
+        300
+      ],
+      "parameters": {
+        "method": "POST",
+        "url": "https://<SUPABASE_PROJECT_REF>.supabase.co/rest/v1/rpc/wf01_guarda_diaria",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendHeaders": true,
+        "specifyHeaders": "json",
+        "jsonHeaders": "{\"apikey\": \"<SUPABASE_ANON_KEY>\"}",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ p_channel: \"<CRM_CANAL_ID>\" }) }}",
+        "options": {}
+      },
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "hLo1AcqYC7KJlPzN",
+          "name": "Supabase CRM OAMG - Service Role (Authorization)"
+        }
+      }
+    },
+    {
+      "id": "api-guarda-dec",
+      "name": "Guarda - Decidir",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        -860,
+        300
+      ],
+      "parameters": {
+        "jsCode": "// Guarda de cadência do WF01-API (aprovado pelo Hamilton em 23/11/2026):\n// 20/dia no 1º dia útil e +5 a cada dia útil, travado em 40 até a avaliação de sexta (27/11).\n// Qualidade do número na Meta diferente de verde (amarelo/vermelho/sinalizado/restrito) = PARA na hora e avisa o Hamilton.\nconst INICIO = '2026-11-24';\nconst CAP_INICIAL = 20, PASSO = 5, CAP_MAX = 40;\nconst FERIADOS = ['2026-11-20', '2026-12-25', '2027-01-01'];\nconst g = $('Guarda - Números do Dia').first().json;\nconst q = $json || {};\nconst agora = String(g.agora_brt || '');\nconst dia = agora.slice(0, 10);\nconst hh = parseInt(agora.slice(11, 13), 10);\nconst mm = parseInt(agora.slice(14, 16), 10);\nconst min = hh * 60 + mm;\nconst dow = (d) => new Date(d + 'T12:00:00Z').getUTCDay();\nconst util = (d) => dow(d) >= 1 && dow(d) <= 5 && !FERIADOS.includes(d);\nlet n = 0;\nfor (let t = new Date(INICIO + 'T12:00:00Z').getTime(); dia >= INICIO && new Date(t).toISOString().slice(0, 10) <= dia; t += 86400000) {\n  if (util(new Date(t).toISOString().slice(0, 10))) n++;\n}\nconst cap = Math.min(CAP_MAX, CAP_INICIAL + PASSO * Math.max(0, n - 1));\n// janela útil ~400 min; o cron roda a cada 2 min, então o intervalo cabe o teto do dia com folga\nconst gap = Math.max(6, Math.floor(380 / cap) - 1);\nconst janela = (min >= 540 && min <= 710) || (min >= 840 && min <= 1070);\n\n// qualidade do número (Graph API): GREEN libera; UNKNOWN libera (número sem nota ainda); o resto bloqueia\nconst qual = String(q.quality_rating || '').toUpperCase();\nconst stat = String(q.status || '').toUpperCase();\nlet qualidadeRuim = '';\nif (q.error || !q.id) qualidadeRuim = 'consulta_falhou';\nelse if (qual && qual !== 'GREEN' && qual !== 'UNKNOWN') qualidadeRuim = 'qualidade_' + qual;\nelse if (stat && !['CONNECTED', ''].includes(stat)) qualidadeRuim = 'status_' + stat;\n\nlet ok = true, motivo = 'liberado';\nif (dia < INICIO) { ok = false; motivo = 'antes_do_inicio'; }\nelse if (!util(dia)) { ok = false; motivo = 'dia_nao_util'; }\nelse if (!janela) { ok = false; motivo = 'fora_da_janela'; }\nelse if (qualidadeRuim) { ok = false; motivo = qualidadeRuim; }\nelse if (g.canal_status !== 'WORKING') { ok = false; motivo = 'canal_' + g.canal_status; }\nelse if (Number(g.erros_envio_hoje || 0) >= 2) { ok = false; motivo = 'erros_de_envio_seguidos'; }\nelse if (Number(g.enviados_hoje || 0) >= cap) { ok = false; motivo = 'teto_diario'; }\nelse if (g.minutos_desde_ultimo_envio !== null && g.minutos_desde_ultimo_envio !== undefined && Number(g.minutos_desde_ultimo_envio) < gap) { ok = false; motivo = 'espacamento'; }\n\n// alerta de qualidade: no máximo 1 por dia por motivo (só conta em execução de produção)\nlet alertar = false;\nif (qualidadeRuim && qualidadeRuim !== 'consulta_falhou' && util(dia) && janela) {\n  const sd = $getWorkflowStaticData('global');\n  const chave = dia + '|' + qualidadeRuim;\n  if (sd.ultimo_alerta_qualidade !== chave) { sd.ultimo_alerta_qualidade = chave; alertar = true; }\n}\nreturn [{ json: Object.assign({}, g, { ok, motivo, cap, gap, dia_util_n: n, qualidade: qual || null, status_numero: stat || null, limite_meta: q.messaging_limit_tier || null, alertar_qualidade: alertar }) }];\n"
+      }
+    },
+    {
+      "id": "api-if-guarda",
+      "name": "IF - Guarda Liberou?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2,
+      "position": [
+        -640,
+        300
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose",
+            "version": 1
+          },
+          "conditions": [
+            {
+              "id": "api-guarda-ok",
+              "leftValue": "={{ $json.ok }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "api-ler",
+      "name": "Ler Leads (CRM)",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        -420,
+        420
+      ],
+      "parameters": {
+        "url": "https://<SUPABASE_PROJECT_REF>.supabase.co/rest/v1/crm_leads",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendQuery": true,
+        "specifyQuery": "json",
+        "jsonQuery": "={{ JSON.stringify({ organization_id: \"eq.<ORGANIZATION_ID>\", pipeline_id: \"eq.478acf1c-3d77-4a96-af80-4a7a6209cd17\", stage_id: \"eq.75723cca-7cd5-41ee-a911-9dbd1972a861\", select: \"id,contact_id,custom_fields,contacts!inner(id,name,phone_number,source_metadata)\", order: \"created_at.asc,id.asc\", limit: \"600\" }) }}",
+        "sendHeaders": true,
+        "specifyHeaders": "json",
+        "jsonHeaders": "{\"apikey\": \"<SUPABASE_ANON_KEY>\"}",
+        "options": {}
+      },
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "hLo1AcqYC7KJlPzN",
+          "name": "Supabase CRM OAMG - Service Role (Authorization)"
+        }
+      }
+    },
+    {
+      "id": "api-escolher",
+      "name": "Escolher Lead",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        -200,
+        420
+      ],
+      "parameters": {
+        "jsCode": "// MODO: 'simulacao' = só manda a prévia pro Hamilton (5554); 'producao' = envia o template de verdade\nconst MODO = 'producao';\nconst AV_MAX = 50;      // menos que isso = 'tem só N avaliações'\nconst NOTA_MIN = 4.3;   // abaixo disso = 'a nota está em X'\nconst TEMPLATE = 'prospeccao_ajuste_perfil_v1';\n\nlet manual = false;\ntry { manual = $('Teste Manual').isExecuted === true; } catch (e) { manual = false; }\ntry { manual = manual || $('Teste Webhook').isExecuted === true; } catch (e) { }\n\n// ===== Horário GMN (mesma regra do WF01) =====\nconst GMN = (() => {\n  const W = 10080;\n  const agoraBRT = () => { const d = new Date(new Date().toLocaleString('en-US', { timeZone: 'America/Sao_Paulo' })); return { dow: d.getDay(), min: d.getHours() * 60 + d.getMinutes() }; };\n  const periodos = (h) => (h && Array.isArray(h.periods)) ? h.periods : [];\n  const pm = (x) => (x.day || 0) * 1440 + (x.hour || 0) * 60 + (x.minute || 0);\n  const aberto = (h, w) => { w = ((w % W) + W) % W; return periodos(h).some(p => { if (!p.open) return false; if (!p.close) return true; const o = pm(p.open); let c = pm(p.close); if (c <= o) c += W; return (w >= o && w < c) || (w + W >= o && w + W < c); }); };\n  const NICHO_NOITE = /pizz|hamb[uú]rg|burger|\\bbar\\b|\\bbares\\b|choperia|boteco|\\bpub\\b|petiscaria|esfiharia/i;\n  const decidir = (j) => {\n    const { dow, min } = agoraBRT();\n    const w = dow * 1440 + min;\n    const h = j.horario_gmn;\n    if (periodos(h).length > 0) return aberto(h, w) && aberto(h, w + 45);\n    return !NICHO_NOITE.test(String(j.nicho || '') + ' ' + String(j.negocio || ''));\n  };\n  return { decidir };\n})();\n\nconst nomeCurto = (negocio) => {\n  let n = String(negocio || '').split(/\\s+[|•–—-]\\s+|\\s+I\\s+|,\\s+/)[0].trim();\n  if (n.length < 2) n = String(negocio || '').trim();\n  if (n.length > 45) n = n.slice(0, 45).replace(/\\s+\\S*$/, '');\n  return n.replace(/\\s{2,}/g, ' ');\n};\nconst ehRegiaoPrioritaria = (c) => /s[aã]o paulo|santo andr[eé]|s[aã]o bernardo|s[aã]o caetano|diadema|mau[aá]|ribeir[aã]o pires|rio grande da serra/i.test(String(c || ''));\n\nconst cand = [];\nfor (const it of $input.all()) {\n  const lead = it.json;\n  const c = lead.contacts || {};\n  const meta = c.source_metadata || {};\n  const cf = lead.custom_fields || {};\n  const w = cf.wf01 || {};\n  let tel = String(c.phone_number || '').replace(/\\D/g, '');\n  if (tel && !tel.startsWith('55')) tel = '55' + tel;\n  const status = String(w.status || '');\n  if (status !== '' && status !== 'erro_envio_whatsapp') continue;\n  if (w.bloqueado || w.reservado_em || w.processando_em || w.mensagem1_id || w.mensagem1_enviada_em) continue;\n  if (!/^55[0-9]{2}9[0-9]{8}$/.test(tel)) continue; // só celular\n  if (/cart[oó]rio/i.test(String(meta.nicho || ''))) continue;\n  if (!manual && !GMN.decidir({ nicho: meta.nicho, negocio: c.name, horario_gmn: meta.horario_gmn })) continue;\n  const av = (meta.avaliacoes_gmn === null || meta.avaliacoes_gmn === undefined || meta.avaliacoes_gmn === '') ? null : Number(meta.avaliacoes_gmn);\n  const nota = (meta.nota_gmn === null || meta.nota_gmn === undefined || meta.nota_gmn === '') ? null : Number(meta.nota_gmn);\n  let obs = '', motivo = '';\n  // avaliações = 0 com nota 0 costuma ser dado que não veio do Google (não é fato confiável): pula\nif (av === 0) continue;\nif (av !== null && !isNaN(av) && av < AV_MAX) {\n    obs = av === 0 ? 'a ficha de vocês no Google ainda não tem nenhuma avaliação' : (av === 1 ? 'a ficha de vocês no Google tem só 1 avaliação' : 'a ficha de vocês no Google tem só ' + av + ' avaliações');\n    motivo = 'poucas_avaliacoes';\n  } else if (nota !== null && !isNaN(nota) && nota > 0 && nota < NOTA_MIN) {\n    obs = 'a nota de vocês no Google está em ' + nota.toFixed(1).replace('.', ',');\n    motivo = 'nota_baixa';\n  }\n  if (!obs) continue; // sem fato verdadeiro, não manda\n  const nome = nomeCurto(c.name);\n  if (!nome) continue;\n  const p1 = /^dra?\\.?\\s/i.test(nome) ? nome : 'equipe ' + nome;\n  cand.push({ lead, c, meta, cf, tel, p1, obs, motivo, av, nota, prio: ehRegiaoPrioritaria(meta.cidade) ? 0 : 1 });\n}\nif (cand.length === 0) return [];\ncand.sort((a, b) => (a.prio - b.prio) || ((a.av ?? 9999) - (b.av ?? 9999)));\nconst x = cand[0];\nconst NL = String.fromCharCode(10);\nconst texto = 'Oi, ' + x.p1 + '! Aqui é o Hamilton, da Agência OnlineAgora. Dei uma olhada no perfil de vocês e reparei que ' + x.obs + '.' + NL + NL + 'Isso costuma fazer cliente escapar sem ninguém perceber. Posso te mandar o que eu ajustaria? É rapidinho e sem compromisso.';\nconst payload = { messaging_product: 'whatsapp', recipient_type: 'individual', to: x.tel, type: 'template', template: { name: TEMPLATE, language: { code: 'pt_BR' }, components: [{ type: 'body', parameters: [{ type: 'text', text: x.p1 }, { type: 'text', text: x.obs }] }] } };\nreturn [{ json: { modo: MODO, manual, total_candidatos: cand.length, lead_id: x.lead.id, contact_id: x.lead.contact_id, negocio: x.c.name || '', nicho: x.meta.nicho || '', cidade: x.meta.cidade || '', telefone: x.tel, avaliacoes: x.av, nota: x.nota, motivo_fato: x.motivo, param1: x.p1, param2: x.obs, template: TEMPLATE, texto, payload, _custom_fields_raw: x.cf } }];"
+      }
+    },
+    {
+      "id": "api-if-modo",
+      "name": "IF - Modo Produção?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2,
+      "position": [
+        20,
+        420
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose",
+            "version": 1
+          },
+          "conditions": [
+            {
+              "id": "api-modo",
+              "leftValue": "={{ $json.modo }}",
+              "rightValue": "producao",
+              "operator": {
+                "type": "string",
+                "operation": "equals"
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "api-sim",
+      "name": "Avisar Hamilton - Simulação (WAHA)",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        240,
+        620
+      ],
+      "parameters": {
+        "method": "POST",
+        "url": "http://waha:3000/api/sendText",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendHeaders": true,
+        "specifyHeaders": "json",
+        "jsonHeaders": "{\"Content-Type\": \"application/json\"}",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ session: '<WAHA_SESSION>', chatId: '<TELEFONE_HAMILTON>@c.us', text: '🧪 WF01-API (SIMULAÇÃO, nada foi enviado)\\n\\nLead: ' + $json.negocio + ' (' + $json.nicho + ', ' + $json.cidade + ')\\nTelefone: ' + $json.telefone + '\\nFato: ' + $json.motivo_fato + ' (avaliações ' + $json.avaliacoes + ', nota ' + $json.nota + ')\\nCandidatos na fila: ' + $json.total_candidatos + '\\n\\n--- mensagem que sairia ---\\n' + $json.texto }) }}",
+        "options": {}
+      },
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "278bJV2LnxY8OmdN",
+          "name": "WAHA CRM OAMG - API Key"
+        }
+      }
+    },
+    {
+      "id": "api-reservar",
+      "name": "Reservar Lead - Lock CRM",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "alwaysOutputData": true,
+      "position": [
+        240,
+        300
+      ],
+      "parameters": {
+        "method": "PATCH",
+        "url": "https://<SUPABASE_PROJECT_REF>.supabase.co/rest/v1/crm_leads",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendQuery": true,
+        "specifyQuery": "json",
+        "jsonQuery": "={{ JSON.stringify({ id: \"eq.\" + $json.lead_id, or: \"(custom_fields->wf01->>status.is.null,custom_fields->wf01->>status.eq.erro_envio_whatsapp)\" }) }}",
+        "sendHeaders": true,
+        "specifyHeaders": "json",
+        "jsonHeaders": "{\"apikey\": \"<SUPABASE_ANON_KEY>\", \"Content-Type\": \"application/json\", \"Prefer\": \"return=representation\"}",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ custom_fields: Object.assign({}, $json._custom_fields_raw, { wf01: Object.assign({}, ($json._custom_fields_raw && $json._custom_fields_raw.wf01) || {}, { status: 'envio_em_processamento', etapa: 'reservado_para_envio', canal: 'api_oficial', reservado_em: new Date().toISOString(), processando_em: new Date().toISOString(), telefone_normalizado: $json.telefone }) }) }) }}",
+        "options": {}
+      },
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "hLo1AcqYC7KJlPzN",
+          "name": "Supabase CRM OAMG - Service Role (Authorization)"
+        }
+      }
+    },
+    {
+      "id": "api-if-res",
+      "name": "IF - Reserva OK?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2,
+      "position": [
+        460,
+        300
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose",
+            "version": 1
+          },
+          "conditions": [
+            {
+              "id": "api-res-ok",
+              "leftValue": "={{ $json.id === $('Escolher Lead').item.json.lead_id }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "api-conv",
+      "name": "CRM - Abrir Conversa",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        680,
+        300
+      ],
+      "parameters": {
+        "method": "POST",
+        "url": "https://<SUPABASE_PROJECT_REF>.supabase.co/rest/v1/rpc/fn_service_begin",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendHeaders": true,
+        "specifyHeaders": "json",
+        "jsonHeaders": "{\"apikey\": \"<SUPABASE_ANON_KEY>\", \"Content-Type\": \"application/json\"}",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ p_org: \"<ORGANIZATION_ID>\", p_contact: $('Escolher Lead').item.json.contact_id, p_session: \"<CRM_CANAL_ID>\" }) }}",
+        "options": {}
+      },
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "hLo1AcqYC7KJlPzN",
+          "name": "Supabase CRM OAMG - Service Role (Authorization)"
+        }
+      }
+    },
+    {
+      "id": "api-enviar",
+      "name": "Meta - Enviar Template",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "alwaysOutputData": true,
+      "continueOnFail": false,
+      "onError": "continueRegularOutput",
+      "position": [
+        900,
+        300
+      ],
+      "parameters": {
+        "method": "POST",
+        "url": "https://graph.facebook.com/v21.0/<META_PHONE_NUMBER_ID>/messages",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendHeaders": true,
+        "specifyHeaders": "json",
+        "jsonHeaders": "{\"Content-Type\": \"application/json\"}",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify($('Escolher Lead').item.json.payload) }}",
+        "options": {}
+      },
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "NN3Cu3Y9ebr2lqqN",
+          "name": "Meta WhatsApp Cloud API - OAMG (Bearer)"
+        }
+      }
+    },
+    {
+      "id": "api-if-env",
+      "name": "IF - Envio OK?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2,
+      "position": [
+        1120,
+        300
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose",
+            "version": 1
+          },
+          "conditions": [
+            {
+              "id": "api-env-ok",
+              "leftValue": "={{ !!($json.messages && $json.messages[0] && $json.messages[0].id) }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "api-msg",
+      "name": "CRM - Inserir Mensagem",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        1340,
+        200
+      ],
+      "parameters": {
+        "method": "POST",
+        "url": "https://<SUPABASE_PROJECT_REF>.supabase.co/rest/v1/messages",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendHeaders": true,
+        "specifyHeaders": "json",
+        "jsonHeaders": "{\"apikey\": \"<SUPABASE_ANON_KEY>\", \"Content-Type\": \"application/json\", \"Prefer\": \"return=representation\"}",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ organization_id: \"<ORGANIZATION_ID>\", conversation_id: $('CRM - Abrir Conversa').item.json.conversation_id, channel_session_id: \"<CRM_CANAL_ID>\", contact_id: $('Escolher Lead').item.json.contact_id, type: \"text\", direction: \"outbound\", status: \"sent\", body: $('Escolher Lead').item.json.texto, external_id: String($json.messages[0].id), template_name: $('Escolher Lead').item.json.template, template_language: \"pt_BR\", sent_via: \"automation\", sent_at: new Date().toISOString(), metadata: { origem: 'wf01_api', param1: $('Escolher Lead').item.json.param1, param2: $('Escolher Lead').item.json.param2 } }) }}",
+        "options": {}
+      },
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "hLo1AcqYC7KJlPzN",
+          "name": "Supabase CRM OAMG - Service Role (Authorization)"
+        }
+      }
+    },
+    {
+      "id": "api-marcar",
+      "name": "CRM - Marcar Conversa",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        1560,
+        200
+      ],
+      "parameters": {
+        "method": "POST",
+        "url": "https://<SUPABASE_PROJECT_REF>.supabase.co/rest/v1/rpc/fn_mark_conversation_message",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendHeaders": true,
+        "specifyHeaders": "json",
+        "jsonHeaders": "{\"apikey\": \"<SUPABASE_ANON_KEY>\", \"Content-Type\": \"application/json\"}",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ p_conv: $('CRM - Abrir Conversa').item.json.conversation_id, p_direction: \"outbound\", p_preview: String($('Escolher Lead').item.json.texto || '').substring(0,140), p_at: new Date().toISOString() }) }}",
+        "options": {}
+      },
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "hLo1AcqYC7KJlPzN",
+          "name": "Supabase CRM OAMG - Service Role (Authorization)"
+        }
+      }
+    },
+    {
+      "id": "api-atualizar",
+      "name": "Atualizar Lead Enviado (CRM)",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        1780,
+        200
+      ],
+      "parameters": {
+        "method": "PATCH",
+        "url": "https://<SUPABASE_PROJECT_REF>.supabase.co/rest/v1/crm_leads",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendQuery": true,
+        "specifyQuery": "json",
+        "jsonQuery": "={{ JSON.stringify({ id: \"eq.\" + $('Escolher Lead').item.json.lead_id }) }}",
+        "sendHeaders": true,
+        "specifyHeaders": "json",
+        "jsonHeaders": "{\"apikey\": \"<SUPABASE_ANON_KEY>\", \"Content-Type\": \"application/json\", \"Prefer\": \"return=representation\"}",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ (() => { const e = $('Escolher Lead').item.json; const raw = e._custom_fields_raw || {}; const prev = raw.wf01 || {}; const wamid = $('Meta - Enviar Template').item.json.messages[0].id; return JSON.stringify({ stage_id: \"7fa87712-ec7f-4596-b5e9-56e0933f109a\", custom_fields: Object.assign({}, raw, { wf01: Object.assign({}, prev, { status: 'mensagem1_whatsapp_enviado', etapa: 'aguardando_resposta', bloqueado: true, motivo_bloqueio: null, canal: 'api_oficial', template: e.template, mensagem1_id: wamid, mensagem1_enviada_em: new Date().toISOString(), reservado_em: null, processando_em: null, mensagem_enviada: e.texto, variante_mensagem: 'API_' + e.motivo_fato, observacoes: ((prev.observacoes || '') + '\\n[' + new Date().toISOString() + '] WF01-API: template ' + e.template + ' enviado pela API oficial (' + e.motivo_fato + ').').trim() }) }) }); })() }}",
+        "options": {}
+      },
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "hLo1AcqYC7KJlPzN",
+          "name": "Supabase CRM OAMG - Service Role (Authorization)"
+        }
+      }
+    },
+    {
+      "id": "api-av-ok",
+      "name": "Avisar Hamilton - Enviado (WAHA)",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "continueOnFail": true,
+      "position": [
+        2000,
+        200
+      ],
+      "parameters": {
+        "method": "POST",
+        "url": "http://waha:3000/api/sendText",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendHeaders": true,
+        "specifyHeaders": "json",
+        "jsonHeaders": "{\"Content-Type\": \"application/json\"}",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ session: '<WAHA_SESSION>', chatId: '<TELEFONE_HAMILTON>@c.us', text: '✅ WF01-API: template enviado pela API oficial para ' + $('Escolher Lead').item.json.negocio + ' (' + $('Escolher Lead').item.json.telefone + ').\\nFato usado: ' + $('Escolher Lead').item.json.param2 }) }}",
+        "options": {}
+      },
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "278bJV2LnxY8OmdN",
+          "name": "WAHA CRM OAMG - API Key"
+        }
+      }
+    },
+    {
+      "id": "api-erro",
+      "name": "Marcar Erro de Envio (CRM)",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        1340,
+        420
+      ],
+      "parameters": {
+        "method": "PATCH",
+        "url": "https://<SUPABASE_PROJECT_REF>.supabase.co/rest/v1/crm_leads",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendQuery": true,
+        "specifyQuery": "json",
+        "jsonQuery": "={{ JSON.stringify({ id: \"eq.\" + $('Escolher Lead').item.json.lead_id }) }}",
+        "sendHeaders": true,
+        "specifyHeaders": "json",
+        "jsonHeaders": "{\"apikey\": \"<SUPABASE_ANON_KEY>\", \"Content-Type\": \"application/json\", \"Prefer\": \"return=representation\"}",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ (() => { const e = $('Escolher Lead').item.json; const raw = e._custom_fields_raw || {}; const prev = raw.wf01 || {}; const err = JSON.stringify($('Meta - Enviar Template').item.json.error || $('Meta - Enviar Template').item.json).substring(0, 400); return JSON.stringify({ custom_fields: Object.assign({}, raw, { wf01: Object.assign({}, prev, { status: 'erro_envio_whatsapp', etapa: 'erro_envio', canal: 'api_oficial', reservado_em: null, processando_em: null, observacoes: ((prev.observacoes || '') + '\\n[' + new Date().toISOString() + '] WF01-API: erro no envio pela API oficial: ' + err).trim() }) }) }); })() }}",
+        "options": {}
+      },
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "hLo1AcqYC7KJlPzN",
+          "name": "Supabase CRM OAMG - Service Role (Authorization)"
+        }
+      }
+    },
+    {
+      "id": "api-av-erro",
+      "name": "Avisar Hamilton - Erro (WAHA)",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "continueOnFail": true,
+      "position": [
+        1560,
+        420
+      ],
+      "parameters": {
+        "method": "POST",
+        "url": "http://waha:3000/api/sendText",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendHeaders": true,
+        "specifyHeaders": "json",
+        "jsonHeaders": "{\"Content-Type\": \"application/json\"}",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ session: '<WAHA_SESSION>', chatId: '<TELEFONE_HAMILTON>@c.us', text: '⚠️ WF01-API: erro ao enviar pela API oficial para ' + $('Escolher Lead').item.json.negocio + ' (' + $('Escolher Lead').item.json.telefone + ').\\n\\n' + JSON.stringify($('Meta - Enviar Template').item.json.error || $('Meta - Enviar Template').item.json).substring(0, 500) }) }}",
+        "options": {}
+      },
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "278bJV2LnxY8OmdN",
+          "name": "WAHA CRM OAMG - API Key"
+        }
+      }
+    },
+    {
+      "id": "api-webhook",
+      "name": "Teste Webhook",
+      "webhookId": "76882e59-405d-4c62-ad67-1c853a23a7fd",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [
+        -1300,
+        760
+      ],
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "<PATH_WEBHOOK_TESTE>",
+        "responseMode": "lastNode",
+        "options": {}
+      }
+    },
+    {
+      "id": "api-qualidade",
+      "name": "Meta - Qualidade do Número",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "alwaysOutputData": true,
+      "onError": "continueRegularOutput",
+      "position": [
+        -970,
+        140
+      ],
+      "parameters": {
+        "method": "GET",
+        "url": "https://graph.facebook.com/v21.0/<META_PHONE_NUMBER_ID>",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendQuery": true,
+        "specifyQuery": "keypair",
+        "queryParameters": {
+          "parameters": [
+            {
+              "name": "fields",
+              "value": "quality_rating,status,messaging_limit_tier,name_status"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "NN3Cu3Y9ebr2lqqN",
+          "name": "Meta WhatsApp Cloud API - OAMG (Bearer)"
+        }
+      }
+    },
+    {
+      "id": "api-if-alerta",
+      "name": "IF - Alertar Qualidade?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2,
+      "position": [
+        -420,
+        140
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose",
+            "version": 1
+          },
+          "conditions": [
+            {
+              "id": "api-alerta-ok",
+              "leftValue": "={{ $json.alertar_qualidade }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "api-av-qual",
+      "name": "Avisar Hamilton - Qualidade (WAHA)",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "continueOnFail": true,
+      "position": [
+        -200,
+        140
+      ],
+      "parameters": {
+        "method": "POST",
+        "url": "http://waha:3000/api/sendText",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendHeaders": true,
+        "specifyHeaders": "json",
+        "jsonHeaders": "{\"Content-Type\": \"application/json\"}",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ session: '<WAHA_SESSION>', chatId: '<TELEFONE_HAMILTON>@c.us', text: '🛑 WF01-API PAROU os envios do 3568.\\n\\nMotivo: ' + $json.motivo + ' (qualidade ' + $json.qualidade + ', status ' + $json.status_numero + ').\\nEnviados hoje: ' + $json.enviados_hoje + '.\\n\\nNada sai enquanto a qualidade não voltar pro verde. Confere no Gerenciador do WhatsApp.' }) }}",
+        "options": {}
+      },
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "278bJV2LnxY8OmdN",
+          "name": "WAHA CRM OAMG - API Key"
+        }
+      }
+    },
+    {
+      "id": "api-checa-wa",
+      "name": "WAHA - Tem WhatsApp? (2144)",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "onError": "continueRegularOutput",
+      "position": [
+        570,
+        -60
+      ],
+      "parameters": {
+        "method": "GET",
+        "url": "http://waha:3000/api/contacts/check-exists",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendQuery": true,
+        "queryParameters": {
+          "parameters": [
+            {
+              "name": "session",
+              "value": "<WAHA_SESSION>"
+            },
+            {
+              "name": "phone",
+              "value": "={{ $('Escolher Lead').item.json.telefone }}"
+            }
+          ]
+        },
+        "options": {
+          "timeout": 20000
+        }
+      },
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "278bJV2LnxY8OmdN",
+          "name": "WAHA CRM OAMG - API Key"
+        }
+      }
+    },
+    {
+      "id": "api-if-wa",
+      "name": "IF - Pode Enviar? (WhatsApp)",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2,
+      "position": [
+        790,
+        -60
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose",
+            "version": 1
+          },
+          "conditions": [
+            {
+              "id": "api-wa-ok",
+              "leftValue": "={{ $json.numberExists !== false }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "api-sem-wa",
+      "name": "Marcar Sem WhatsApp (CRM)",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        1010,
+        -160
+      ],
+      "parameters": {
+        "method": "PATCH",
+        "url": "https://<SUPABASE_PROJECT_REF>.supabase.co/rest/v1/crm_leads",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendQuery": true,
+        "specifyQuery": "json",
+        "jsonQuery": "={{ JSON.stringify({ id: \"eq.\" + $('Escolher Lead').item.json.lead_id }) }}",
+        "sendHeaders": true,
+        "specifyHeaders": "json",
+        "jsonHeaders": "{\"apikey\": \"<SUPABASE_ANON_KEY>\", \"Content-Type\": \"application/json\", \"Prefer\": \"return=representation\"}",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ (() => { const e = $('Escolher Lead').item.json; const raw = e._custom_fields_raw || {}; const prev = raw.wf01 || {}; const agora = new Date().toISOString(); return JSON.stringify({ stage_id: \"07c2ca91-32b8-47a7-b44e-7f1d3a3ef388\", status: \"lost\", lost_reason: \"sem_whatsapp\", closed_at: agora, custom_fields: Object.assign({}, raw, { wf01: Object.assign({}, prev, { status: 'sem_whatsapp', etapa: 'descartado', bloqueado: true, canal: 'api_oficial', reservado_em: null, processando_em: null, checagem_whatsapp: 'waha_check_exists', checagem_whatsapp_em: agora, observacoes: ((prev.observacoes || '') + '\\n[' + agora + '] WF01-API: check-exists do WAHA (2144) diz que ' + e.telefone + ' não tem WhatsApp. Template NÃO enviado.').trim() }) }) }); })() }}",
+        "options": {}
+      },
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "hLo1AcqYC7KJlPzN",
+          "name": "Supabase CRM OAMG - Service Role (Authorization)"
+        }
+      }
+    },
+    {
+      "id": "api-av-sem-wa",
+      "name": "Avisar Hamilton - Sem WhatsApp (WAHA)",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "continueOnFail": true,
+      "position": [
+        1230,
+        -160
+      ],
+      "parameters": {
+        "method": "POST",
+        "url": "http://waha:3000/api/sendText",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendHeaders": true,
+        "specifyHeaders": "json",
+        "jsonHeaders": "{\"Content-Type\": \"application/json\"}",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ session: '<WAHA_SESSION>', chatId: '<TELEFONE_HAMILTON>@c.us', text: '🔎 WF01-API: ' + $('Escolher Lead').item.json.negocio + ' (+' + $('Escolher Lead').item.json.telefone + ') não tem WhatsApp. Pulei o envio (não gastou vaga do dia) e descartei o lead.' }) }}",
+        "options": {}
+      },
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "278bJV2LnxY8OmdN",
+          "name": "WAHA CRM OAMG - API Key"
+        }
+      }
+    }
+  ],
+  "connections": {
+    "Disparo - Schedule": {
+      "main": [
+        [
+          {
+            "node": "Guarda - Números do Dia",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Teste Manual": {
+      "main": [
+        [
+          {
+            "node": "Ler Leads (CRM)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Guarda - Decidir": {
+      "main": [
+        [
+          {
+            "node": "IF - Guarda Liberou?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "IF - Guarda Liberou?": {
+      "main": [
+        [
+          {
+            "node": "Ler Leads (CRM)",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "IF - Alertar Qualidade?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Ler Leads (CRM)": {
+      "main": [
+        [
+          {
+            "node": "Escolher Lead",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Escolher Lead": {
+      "main": [
+        [
+          {
+            "node": "IF - Modo Produção?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "IF - Modo Produção?": {
+      "main": [
+        [
+          {
+            "node": "Reservar Lead - Lock CRM",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Avisar Hamilton - Simulação (WAHA)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Reservar Lead - Lock CRM": {
+      "main": [
+        [
+          {
+            "node": "IF - Reserva OK?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "CRM - Abrir Conversa": {
+      "main": [
+        [
+          {
+            "node": "Meta - Enviar Template",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Meta - Enviar Template": {
+      "main": [
+        [
+          {
+            "node": "IF - Envio OK?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "IF - Envio OK?": {
+      "main": [
+        [
+          {
+            "node": "CRM - Inserir Mensagem",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Marcar Erro de Envio (CRM)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "CRM - Inserir Mensagem": {
+      "main": [
+        [
+          {
+            "node": "CRM - Marcar Conversa",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "CRM - Marcar Conversa": {
+      "main": [
+        [
+          {
+            "node": "Atualizar Lead Enviado (CRM)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Atualizar Lead Enviado (CRM)": {
+      "main": [
+        [
+          {
+            "node": "Avisar Hamilton - Enviado (WAHA)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Marcar Erro de Envio (CRM)": {
+      "main": [
+        [
+          {
+            "node": "Avisar Hamilton - Erro (WAHA)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Teste Webhook": {
+      "main": [
+        [
+          {
+            "node": "Ler Leads (CRM)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Guarda - Números do Dia": {
+      "main": [
+        [
+          {
+            "node": "Meta - Qualidade do Número",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Meta - Qualidade do Número": {
+      "main": [
+        [
+          {
+            "node": "Guarda - Decidir",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "IF - Alertar Qualidade?": {
+      "main": [
+        [
+          {
+            "node": "Avisar Hamilton - Qualidade (WAHA)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "IF - Reserva OK?": {
+      "main": [
+        [
+          {
+            "node": "WAHA - Tem WhatsApp? (2144)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "WAHA - Tem WhatsApp? (2144)": {
+      "main": [
+        [
+          {
+            "node": "IF - Pode Enviar? (WhatsApp)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "IF - Pode Enviar? (WhatsApp)": {
+      "main": [
+        [
+          {
+            "node": "CRM - Abrir Conversa",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Marcar Sem WhatsApp (CRM)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Marcar Sem WhatsApp (CRM)": {
+      "main": [
+        [
+          {
+            "node": "Avisar Hamilton - Sem WhatsApp (WAHA)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "saveManualExecutions": true,
+    "timezone": "America/Sao_Paulo",
+    "executionOrder": "v1",
+    "availableInMCP": true
+  },
+  "meta": {
+    "exportado_em": "2026-12-14",
+    "ativo": true
+  }
+}

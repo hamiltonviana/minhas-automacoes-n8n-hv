@@ -2,6 +2,14 @@
   "name": "Máquina_Clientes_WF01b_Detectar_Robô_Pós_Envio_by_Claude_code_v1",
   "nodes": [
     {
+      "id": "trigger-robo",
+      "name": "Verificação - Schedule",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.2,
+      "position": [
+        -1600,
+        320
+      ],
       "parameters": {
         "rule": {
           "interval": [
@@ -11,17 +19,17 @@
             }
           ]
         }
-      },
-      "id": "trigger-robo",
-      "name": "Verificação - Schedule",
-      "type": "n8n-nodes-base.scheduleTrigger",
-      "typeVersion": 1.2,
-      "position": [
-        -1600,
-        320
-      ]
+      }
     },
     {
+      "id": "buscar-leads-aguardando",
+      "name": "Buscar Leads Aguardando Verificação",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        -1376,
+        320
+      ],
       "parameters": {
         "url": "https://<SUPABASE_PROJECT_REF>.supabase.co/rest/v1/crm_leads",
         "authentication": "genericCredentialType",
@@ -34,14 +42,6 @@
         "jsonHeaders": "{\"apikey\": \"<SUPABASE_ANON_KEY>\"}",
         "options": {}
       },
-      "id": "buscar-leads-aguardando",
-      "name": "Buscar Leads Aguardando Verificação",
-      "type": "n8n-nodes-base.httpRequest",
-      "typeVersion": 4.2,
-      "position": [
-        -1376,
-        320
-      ],
       "credentials": {
         "httpHeaderAuth": {
           "id": "hLo1AcqYC7KJlPzN",
@@ -50,9 +50,6 @@
       }
     },
     {
-      "parameters": {
-        "jsCode": "return items.map(item => {\n  const l = item.json;\n  const c = l.contacts || {};\n  const wf01 = (l.custom_fields || {}).wf01 || {};\n  return {\n    json: {\n      lead_id: l.id,\n      contact_id: l.contact_id,\n      nome: c.name || '',\n      negocio: c.name || '',\n      telefone_normalizado: String(c.phone_number || '').replace(/\\D/g, ''),\n      mensagem1_enviada_em: wf01.mensagem1_enviada_em || '',\n      _custom_fields_raw: l.custom_fields || {}\n    }\n  };\n});"
-      },
       "id": "normalizar-leads-robo",
       "name": "Code - Normalizar Leads",
       "type": "n8n-nodes-base.code",
@@ -60,12 +57,12 @@
       "position": [
         -1152,
         320
-      ]
+      ],
+      "parameters": {
+        "jsCode": "return items.map(item => {\n  const l = item.json;\n  const c = l.contacts || {};\n  const wf01 = (l.custom_fields || {}).wf01 || {};\n  return {\n    json: {\n      lead_id: l.id,\n      contact_id: l.contact_id,\n      nome: c.name || '',\n      negocio: c.name || '',\n      telefone_normalizado: String(c.phone_number || '').replace(/\\D/g, ''),\n      mensagem1_enviada_em: wf01.mensagem1_enviada_em || '',\n      _custom_fields_raw: l.custom_fields || {}\n    }\n  };\n});"
+      }
     },
     {
-      "parameters": {
-        "maxItems": "=5"
-      },
       "id": "limitar-lote-robo",
       "name": "Limitar Lote",
       "type": "n8n-nodes-base.limit",
@@ -73,9 +70,20 @@
       "position": [
         -928,
         320
-      ]
+      ],
+      "parameters": {
+        "maxItems": "=5"
+      }
     },
     {
+      "id": "buscar-conversa-robo",
+      "name": "Buscar Conversa",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        -704,
+        320
+      ],
       "parameters": {
         "url": "https://<SUPABASE_PROJECT_REF>.supabase.co/rest/v1/conversations",
         "authentication": "genericCredentialType",
@@ -88,14 +96,6 @@
         "jsonHeaders": "{\"apikey\": \"<SUPABASE_ANON_KEY>\"}",
         "options": {}
       },
-      "id": "buscar-conversa-robo",
-      "name": "Buscar Conversa",
-      "type": "n8n-nodes-base.httpRequest",
-      "typeVersion": 4.2,
-      "position": [
-        -704,
-        320
-      ],
       "credentials": {
         "httpHeaderAuth": {
           "id": "hLo1AcqYC7KJlPzN",
@@ -104,10 +104,6 @@
       }
     },
     {
-      "parameters": {
-        "mode": "runOnceForEachItem",
-        "jsCode": "const conv = $json;\nconst lead = $('Code - Normalizar Leads').item.json;\nreturn {\n  json: {\n    ...lead,\n    conversation_id: conv.id\n  }\n};"
-      },
       "id": "anexar-conversa-robo",
       "name": "Code - Anexar Conversa",
       "type": "n8n-nodes-base.code",
@@ -115,9 +111,22 @@
       "position": [
         -480,
         320
-      ]
+      ],
+      "parameters": {
+        "mode": "runOnceForEachItem",
+        "jsCode": "const conv = $json;\nconst lead = $('Code - Normalizar Leads').item.json;\nreturn {\n  json: {\n    ...lead,\n    conversation_id: conv.id\n  }\n};"
+      }
     },
     {
+      "id": "buscar-msgs-inbound-robo",
+      "name": "Buscar Msgs Inbound Pós-Envio",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "alwaysOutputData": true,
+      "position": [
+        -256,
+        320
+      ],
       "parameters": {
         "url": "https://<SUPABASE_PROJECT_REF>.supabase.co/rest/v1/messages",
         "authentication": "genericCredentialType",
@@ -130,15 +139,6 @@
         "jsonHeaders": "{\"apikey\": \"<SUPABASE_ANON_KEY>\"}",
         "options": {}
       },
-      "id": "buscar-msgs-inbound-robo",
-      "name": "Buscar Msgs Inbound Pós-Envio",
-      "type": "n8n-nodes-base.httpRequest",
-      "typeVersion": 4.2,
-      "alwaysOutputData": true,
-      "position": [
-        -256,
-        320
-      ],
       "credentials": {
         "httpHeaderAuth": {
           "id": "hLo1AcqYC7KJlPzN",
@@ -147,9 +147,6 @@
       }
     },
     {
-      "parameters": {
-        "jsCode": "const leads = $('Code - Anexar Conversa').all().map(i => i.json);\nconst msgs = items.map(i => i.json).filter(m => m && m.body);\nconst keywords = [\n  'automátic', 'automat', 'bot ', 'robô', 'robo ',\n  'fora do horário', 'fora de horario',\n  'não estamos disponíveis', 'nao estamos disponiveis',\n  'obrigado por entrar em contato', 'sua mensagem foi recebida',\n  'retornaremos em breve', 'em breve retornaremos',\n  'atendimento automatizado', 'atendimento via whatsapp',\n  'horário de atendimento', 'horario de atendimento',\n  'digite 1', 'pressione 1', 'opção 1', 'opcao 1',\n  // 06/11/2026: menus e assistentes virtuais (Anami, Biostévi passaram batido)\n  'assistente virtual', 'atendente virtual', 'assistente digital',\n  'selecione uma opç', 'selecione uma opc', 'escolha uma opç', 'escolha uma opc',\n  'uma das opções', 'uma das opcoes', 'agradece seu contato', 'agradece o seu contato',\n  'para agilizar seu atendimento', 'para agilizar o seu atendimento',\n  // 11/11/2026: assistente \"Lizi\" (Tricologia Dra. Andréia Lima) passou batido, respondeu em 42 s\n  'não tenho informações sobre esse', 'nao tenho informacoes sobre esse', 'não tenho informação sobre esse', 'nao tenho informacao sobre esse',\n  'posso ajudar com dúvidas sobre', 'posso ajudar com duvidas sobre', 'posso te ajudar com dúvidas sobre', 'posso te ajudar com duvidas sobre'\n];\n// IA da Meta atendendo pela empresa: conversa de verdade, em nome do dono (sem marca no payload do WAHA)\nconst sinaisIA = [\n  /verificar (a )?(agenda|disponibilidade)/, /confirmar (a )?disponibilidade/,\n  /me conta (um )?(pouco|pouquinho|mais)/, /qual (é )?a sua (ideia|proposta)/,\n  /te conhecer melhor/, /encaminhar/, /repassar/, /passar (o )?recado/, /anotad[oa]|anotei/\n];\n// uma saída por lead: agrupa as mensagens pela conversa do lead\nreturn leads.map(lead => {\n  const ms = msgs.filter(m => m.conversation_id === lead.conversation_id);\n  const textos = ms.map(m => String(m.body || '').toLowerCase()).join(' ');\n  const padraoRobo = keywords.some(k => textos.includes(k));\n  const envioTs = lead.mensagem1_enviada_em ? new Date(lead.mensagem1_enviada_em).getTime() : 0;\n  const ultraRapida = ms.some(m => {\n    const ts = m.created_at ? new Date(m.created_at).getTime() : 0;\n    return ts > 0 && envioTs > 0 && (ts - envioTs) < 8000;\n  });\n  const primeiraTs = (ms.length && ms[0].created_at) ? new Date(ms[0].created_at).getTime() : 0;\n  const atrasoSeg = (primeiraTs > 0 && envioTs > 0) ? Math.round((primeiraTs - envioTs) / 1000) : null;\n  const sinais = sinaisIA.filter(r => r.test(textos));\n  const jaSimulada = !!(((lead._custom_fields_raw || {}).wf01 || {}).ia_meta_simulada_em);\n  const iaMeta = !jaSimulada && atrasoSeg !== null && atrasoSeg <= 90 && sinais.length >= 2;\n  return { json: Object.assign({}, lead, {\n    robo_detectado: padraoRobo || ultraRapida,\n    robo_motivo: padraoRobo ? 'padrao_texto' : (ultraRapida ? 'resposta_ultra_rapida' : 'nao_detectado'),\n    robo_texto_resposta: textos.substring(0, 300),\n    robo_qtd_respostas: ms.length,\n    ia_meta_detectada: iaMeta,\n    ia_meta_atraso_seg: atrasoSeg,\n    ia_meta_motivo: 'resposta_em_' + atrasoSeg + 's_sinais_' + sinais.length\n  }) };\n});"
-      },
       "id": "detectar-robo-v2",
       "name": "Code - Detectar Robô",
       "type": "n8n-nodes-base.code",
@@ -157,9 +154,23 @@
       "position": [
         -32,
         320
-      ]
+      ],
+      "parameters": {
+        "jsCode": "const leads = $('Code - Anexar Conversa').all().map(i => i.json);\nconst msgs = items.map(i => i.json).filter(m => m && m.body);\nconst keywords = [\n  'automátic', 'automat', 'bot ', 'robô', 'robo ',\n  'fora do horário', 'fora de horario',\n  'não estamos disponíveis', 'nao estamos disponiveis',\n  'obrigado por entrar em contato', 'sua mensagem foi recebida',\n  'retornaremos em breve', 'em breve retornaremos',\n  'atendimento automatizado', 'atendimento via whatsapp',\n  'horário de atendimento', 'horario de atendimento',\n  'digite 1', 'pressione 1', 'opção 1', 'opcao 1',\n  // 06/11/2026: menus e assistentes virtuais (Anami, Biostévi passaram batido)\n  'assistente virtual', 'atendente virtual', 'assistente digital',\n  'selecione uma opç', 'selecione uma opc', 'escolha uma opç', 'escolha uma opc',\n  'uma das opções', 'uma das opcoes', 'agradece seu contato', 'agradece o seu contato',\n  'para agilizar seu atendimento', 'para agilizar o seu atendimento',\n  // 11/11/2026: assistente \"Lizi\" (antes gravado no campo errado, nunca valeu)\n  'não tenho informações sobre esse', 'nao tenho informacoes sobre esse', 'não tenho informação sobre esse', 'nao tenho informacao sobre esse',\n  'posso ajudar com dúvidas sobre', 'posso ajudar com duvidas sobre', 'posso te ajudar com dúvidas sobre', 'posso te ajudar com duvidas sobre',\n  // 25/11/2026: \"Anna\" (AC Odontologia, 33 s) e \"Tânia\" (Ateliê Italínea, resposta de formulário)\n  'só atendo assuntos', 'so atendo assuntos', 'como posso te ajudar hoje', 'como posso ajudar hoje',\n  'remarcar ou cancelar', 'se cadastrou', 'nosso formulário', 'nosso formulario', 'te ligo ou prefere'\n];\n// IA da Meta atendendo pela empresa: conversa de verdade, em nome do dono (sem marca no payload do WAHA)\nconst sinaisIA = [\n  /verificar (a )?(agenda|disponibilidade)/, /confirmar (a )?disponibilidade/,\n  /me conta (um )?(pouco|pouquinho|mais)/, /qual (é )?a sua (ideia|proposta)/,\n  /te conhecer melhor/, /encaminhar/, /repassar/, /passar (o )?recado/, /anotad[oa]|anotei/\n];\n// uma saída por lead: agrupa as mensagens pela conversa do lead\nreturn leads.map(lead => {\n  const ms = msgs.filter(m => m.conversation_id === lead.conversation_id);\n  const textos = ms.map(m => String(m.body || '').toLowerCase()).join(' ');\n  const padraoRobo = keywords.some(k => textos.includes(k));\n  const envioTs = lead.mensagem1_enviada_em ? new Date(lead.mensagem1_enviada_em).getTime() : 0;\n  const ultraRapida = ms.some(m => {\n    const ts = m.created_at ? new Date(m.created_at).getTime() : 0;\n    return ts > 0 && envioTs > 0 && (ts - envioTs) < 8000;\n  });\n  const primeiraTs = (ms.length && ms[0].created_at) ? new Date(ms[0].created_at).getTime() : 0;\n  const atrasoSeg = (primeiraTs > 0 && envioTs > 0) ? Math.round((primeiraTs - envioTs) / 1000) : null;\n  const sinais = sinaisIA.filter(r => r.test(textos));\n  const jaSimulada = !!(((lead._custom_fields_raw || {}).wf01 || {}).ia_meta_simulada_em);\n  const iaMeta = !jaSimulada && atrasoSeg !== null && atrasoSeg <= 90 && sinais.length >= 2;\n  return { json: Object.assign({}, lead, {\n    robo_detectado: padraoRobo || ultraRapida,\n    robo_motivo: padraoRobo ? 'padrao_texto' : (ultraRapida ? 'resposta_ultra_rapida' : 'nao_detectado'),\n    robo_texto_resposta: textos.substring(0, 300),\n    robo_qtd_respostas: ms.length,\n    ia_meta_detectada: iaMeta,\n    ia_meta_atraso_seg: atrasoSeg,\n    ia_meta_motivo: 'resposta_em_' + atrasoSeg + 's_sinais_' + sinais.length\n  }) };\n});",
+        "parameters": {
+          "jsCode": "const leads = $('Code - Anexar Conversa').all().map(i => i.json);\nconst msgs = items.map(i => i.json).filter(m => m && m.body);\nconst keywords = [\n  'automátic', 'automat', 'bot ', 'robô', 'robo ',\n  'fora do horário', 'fora de horario',\n  'não estamos disponíveis', 'nao estamos disponiveis',\n  'obrigado por entrar em contato', 'sua mensagem foi recebida',\n  'retornaremos em breve', 'em breve retornaremos',\n  'atendimento automatizado', 'atendimento via whatsapp',\n  'horário de atendimento', 'horario de atendimento',\n  'digite 1', 'pressione 1', 'opção 1', 'opcao 1',\n  // 06/11/2026: menus e assistentes virtuais (Anami, Biostévi passaram batido)\n  'assistente virtual', 'atendente virtual', 'assistente digital',\n  'selecione uma opç', 'selecione uma opc', 'escolha uma opç', 'escolha uma opc',\n  'uma das opções', 'uma das opcoes', 'agradece seu contato', 'agradece o seu contato',\n  'para agilizar seu atendimento', 'para agilizar o seu atendimento',\n  // 11/11/2026: assistente \"Lizi\" (Tricologia Dra. Andréia Lima) passou batido, respondeu em 42 s\n  'não tenho informações sobre esse', 'nao tenho informacoes sobre esse', 'não tenho informação sobre esse', 'nao tenho informacao sobre esse',\n  'posso ajudar com dúvidas sobre', 'posso ajudar com duvidas sobre', 'posso te ajudar com dúvidas sobre', 'posso te ajudar com duvidas sobre'\n];\n// IA da Meta atendendo pela empresa: conversa de verdade, em nome do dono (sem marca no payload do WAHA)\nconst sinaisIA = [\n  /verificar (a )?(agenda|disponibilidade)/, /confirmar (a )?disponibilidade/,\n  /me conta (um )?(pouco|pouquinho|mais)/, /qual (é )?a sua (ideia|proposta)/,\n  /te conhecer melhor/, /encaminhar/, /repassar/, /passar (o )?recado/, /anotad[oa]|anotei/\n];\n// uma saída por lead: agrupa as mensagens pela conversa do lead\nreturn leads.map(lead => {\n  const ms = msgs.filter(m => m.conversation_id === lead.conversation_id);\n  const textos = ms.map(m => String(m.body || '').toLowerCase()).join(' ');\n  const padraoRobo = keywords.some(k => textos.includes(k));\n  const envioTs = lead.mensagem1_enviada_em ? new Date(lead.mensagem1_enviada_em).getTime() : 0;\n  const ultraRapida = ms.some(m => {\n    const ts = m.created_at ? new Date(m.created_at).getTime() : 0;\n    return ts > 0 && envioTs > 0 && (ts - envioTs) < 8000;\n  });\n  const primeiraTs = (ms.length && ms[0].created_at) ? new Date(ms[0].created_at).getTime() : 0;\n  const atrasoSeg = (primeiraTs > 0 && envioTs > 0) ? Math.round((primeiraTs - envioTs) / 1000) : null;\n  const sinais = sinaisIA.filter(r => r.test(textos));\n  const jaSimulada = !!(((lead._custom_fields_raw || {}).wf01 || {}).ia_meta_simulada_em);\n  const iaMeta = !jaSimulada && atrasoSeg !== null && atrasoSeg <= 90 && sinais.length >= 2;\n  return { json: Object.assign({}, lead, {\n    robo_detectado: padraoRobo || ultraRapida,\n    robo_motivo: padraoRobo ? 'padrao_texto' : (ultraRapida ? 'resposta_ultra_rapida' : 'nao_detectado'),\n    robo_texto_resposta: textos.substring(0, 300),\n    robo_qtd_respostas: ms.length,\n    ia_meta_detectada: iaMeta,\n    ia_meta_atraso_seg: atrasoSeg,\n    ia_meta_motivo: 'resposta_em_' + atrasoSeg + 's_sinais_' + sinais.length\n  }) };\n});"
+        }
+      }
     },
     {
+      "id": "if-e-robo-v2",
+      "name": "IF - É Robô?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.3,
+      "position": [
+        192,
+        320
+      ],
       "parameters": {
         "conditions": {
           "options": {
@@ -183,17 +194,17 @@
           "combinator": "and"
         },
         "options": {}
-      },
-      "id": "if-e-robo-v2",
-      "name": "IF - É Robô?",
-      "type": "n8n-nodes-base.if",
-      "typeVersion": 2.3,
-      "position": [
-        192,
-        320
-      ]
+      }
     },
     {
+      "id": "bloquear-lead-robo-v2",
+      "name": "Bloquear Lead Robô (CRM)",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        864,
+        320
+      ],
       "parameters": {
         "method": "PATCH",
         "url": "https://<SUPABASE_PROJECT_REF>.supabase.co/rest/v1/crm_leads",
@@ -210,14 +221,6 @@
         "jsonBody": "={{ $json.patch_body }}",
         "options": {}
       },
-      "id": "bloquear-lead-robo-v2",
-      "name": "Bloquear Lead Robô (CRM)",
-      "type": "n8n-nodes-base.httpRequest",
-      "typeVersion": 4.2,
-      "position": [
-        864,
-        320
-      ],
       "credentials": {
         "httpHeaderAuth": {
           "id": "hLo1AcqYC7KJlPzN",
@@ -226,6 +229,15 @@
       }
     },
     {
+      "id": "notificar-hamilton-robo-v2",
+      "name": "Notificar Hamilton - Robô (WAHA)",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "alwaysOutputData": true,
+      "position": [
+        1088,
+        320
+      ],
       "parameters": {
         "method": "POST",
         "url": "http://waha:3000/api/sendText",
@@ -239,15 +251,6 @@
         "jsonBody": "={{ JSON.stringify({ session: '<WAHA_SESSION>', chatId: '<TELEFONE_HAMILTON>@c.us', text: '🤖 Robô Detectado (checagem pós-envio)!\\n\\nO numero ' + ($('Code - Detectar Robô').item.json.telefone_normalizado||'') + ' (' + ($('Code - Detectar Robô').item.json.nome || $('Code - Detectar Robô').item.json.negocio || 'Lead') + ') respondeu automaticamente.\\n\\nMotivo: ' + ($('Code - Detectar Robô').item.json.robo_motivo||'') + '\\nTexto recebido: \"' + String($('Code - Detectar Robô').item.json.robo_texto_resposta||'').substring(0,150) + '\"\\n\\nLead bloqueado no CRM. Verifique se quer contato manual.' }) }}",
         "options": {}
       },
-      "id": "notificar-hamilton-robo-v2",
-      "name": "Notificar Hamilton - Robô (WAHA)",
-      "type": "n8n-nodes-base.httpRequest",
-      "typeVersion": 4.2,
-      "alwaysOutputData": true,
-      "position": [
-        1088,
-        320
-      ],
       "credentials": {
         "httpHeaderAuth": {
           "id": "278bJV2LnxY8OmdN",
@@ -256,12 +259,6 @@
       }
     },
     {
-      "parameters": {
-        "content": "# WF01b — Detector de Robô Pós-Envio (desacoplado)\n\nResolve a limitação achada no teste de 22/09: o WF01 original só esperava 40s por auto-resposta, mas respostas reais podem levar minutos. Este fluxo roda de forma independente (a cada 5 min quando ativado) e verifica, numa janela de 1 a 30 minutos após o envio, se chegou alguma resposta automática — sem prender a execução do WF01.\n\nNasce DESATIVADO e com o trigger desabilitado, igual ao WF01. Testar manualmente antes de ativar.",
-        "height": 164,
-        "width": 1364,
-        "color": 5
-      },
       "id": "nota-wf01b",
       "name": "NOTA - WF01b Desacoplado",
       "type": "n8n-nodes-base.stickyNote",
@@ -269,9 +266,24 @@
       "position": [
         -1328,
         96
-      ]
+      ],
+      "parameters": {
+        "content": "# WF01b — Detector de Robô Pós-Envio (desacoplado)\n\nResolve a limitação achada no teste de 22/09: o WF01 original só esperava 40s por auto-resposta, mas respostas reais podem levar minutos. Este fluxo roda de forma independente (a cada 5 min quando ativado) e verifica, numa janela de 1 a 30 minutos após o envio, se chegou alguma resposta automática — sem prender a execução do WF01.\n\nNasce DESATIVADO e com o trigger desabilitado, igual ao WF01. Testar manualmente antes de ativar.",
+        "height": 164,
+        "width": 1364,
+        "color": 5
+      }
     },
     {
+      "id": "c8b2d3e4-0001-4b6c-8d2e-bbbb00000001",
+      "name": "Ler Lead Atual (CRM)",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "alwaysOutputData": true,
+      "position": [
+        416,
+        320
+      ],
       "parameters": {
         "url": "https://<SUPABASE_PROJECT_REF>.supabase.co/rest/v1/crm_leads",
         "authentication": "genericCredentialType",
@@ -284,15 +296,6 @@
         "jsonHeaders": "{\"apikey\": \"<SUPABASE_ANON_KEY>\", \"Content-Type\": \"application/json\", \"Prefer\": \"return=representation\"}",
         "options": {}
       },
-      "id": "c8b2d3e4-0001-4b6c-8d2e-bbbb00000001",
-      "name": "Ler Lead Atual (CRM)",
-      "type": "n8n-nodes-base.httpRequest",
-      "typeVersion": 4.2,
-      "alwaysOutputData": true,
-      "position": [
-        416,
-        320
-      ],
       "credentials": {
         "httpHeaderAuth": {
           "id": "hLo1AcqYC7KJlPzN",
@@ -301,10 +304,6 @@
       }
     },
     {
-      "parameters": {
-        "mode": "runOnceForEachItem",
-        "jsCode": "const lead = $('Code - Detectar Robô').item.json;\nconst atual = $json || {};\n// custom_fields FRESCO do banco, para não apagar campos gravados depois do início da execução\nconst cf = (atual.custom_fields && typeof atual.custom_fields === 'object') ? atual.custom_fields : {};\nconst prev = cf.wf01 || {};\nconst NL = String.fromCharCode(10);\nconst nota = '[' + new Date().toISOString() + '] WF01b: robo detectado apos envio (checagem desacoplada). Motivo: ' + (lead.robo_motivo || '') + '. Texto recebido: ' + (lead.robo_texto_resposta || '');\nconst novo = Object.assign({}, cf, {\n  wf01: Object.assign({}, prev, {\n    status: 'robo_detectado',\n    etapa: 'aguardando_humano',\n    bloqueado: true,\n    motivo_bloqueio: 'robo_detectado_resposta_automatica',\n    observacoes: ((prev.observacoes || '') + NL + nota).trim()\n  })\n});\nreturn { json: Object.assign({}, lead, { patch_body: JSON.stringify({ custom_fields: novo }) }) };"
-      },
       "id": "c8b2d3e4-0002-4b6c-8d2e-bbbb00000002",
       "name": "Montar Bloqueio Robô",
       "type": "n8n-nodes-base.code",
@@ -312,7 +311,11 @@
       "position": [
         640,
         320
-      ]
+      ],
+      "parameters": {
+        "mode": "runOnceForEachItem",
+        "jsCode": "const lead = $('Code - Detectar Robô').item.json;\nconst atual = $json || {};\n// custom_fields FRESCO do banco, para não apagar campos gravados depois do início da execução\nconst cf = (atual.custom_fields && typeof atual.custom_fields === 'object') ? atual.custom_fields : {};\nconst prev = cf.wf01 || {};\nconst NL = String.fromCharCode(10);\nconst nota = '[' + new Date().toISOString() + '] WF01b: robo detectado apos envio (checagem desacoplada). Motivo: ' + (lead.robo_motivo || '') + '. Texto recebido: ' + (lead.robo_texto_resposta || '');\nconst novo = Object.assign({}, cf, {\n  wf01: Object.assign({}, prev, {\n    status: 'robo_detectado',\n    etapa: 'aguardando_humano',\n    bloqueado: true,\n    motivo_bloqueio: 'robo_detectado_resposta_automatica',\n    observacoes: ((prev.observacoes || '') + NL + nota).trim()\n  })\n});\nreturn { json: Object.assign({}, lead, { patch_body: JSON.stringify({ custom_fields: novo }) }) };"
+      }
     },
     {
       "id": "c4234d56-b385-43b0-8e12-ab03146ae3da",
@@ -332,6 +335,7 @@
       "name": "Buscar Msg Enviada (CRM)",
       "type": "n8n-nodes-base.httpRequest",
       "typeVersion": 4.2,
+      "alwaysOutputData": true,
       "position": [
         1536,
         320
@@ -349,7 +353,6 @@
         "jsonHeaders": "{\"apikey\": \"<SUPABASE_ANON_KEY>\"}",
         "options": {}
       },
-      "alwaysOutputData": true,
       "credentials": {
         "httpHeaderAuth": {
           "id": "hLo1AcqYC7KJlPzN",
@@ -368,7 +371,7 @@
       ],
       "parameters": {
         "mode": "runOnceForEachItem",
-        "jsCode": "const MODO = 'simulacao'; // 'simulacao' = so mostra o texto ao Hamilton | 'producao' = envia ao lead\nconst lead = $('Montar Bloqueio Robô').first().json;\nconst envio = $json || {};\nconst bloq = $('Bloquear Lead Robô (CRM)').first().json || {};\nconst cf = (bloq.custom_fields && typeof bloq.custom_fields === 'object') ? bloq.custom_fields : {};\nconst wf = cf.wf01 || {};\nconst corpo = String(envio.body || '');\nconst partes = corpo.split(/\\n\\s*\\n/);\n// formato com linha em branco: pergunta = tudo após a 1ª linha em branco\nlet pergunta = (partes.length > 1 ? partes.slice(1).join(' ') : '').replace(/\\s+/g, ' ').trim();\nif (!pergunta) {\n  // variantes de um parágrafo só (ex.: CASAMENTO_B): \"... Dúvida rápida: <pergunta>? ...\"\n  const m = corpo.replace(/\\s+/g, ' ').match(/d[úu]vida r[áa]pida:\\s*([^?]*\\?)/i);\n  if (m) pergunta = m[1].replace(/\\s*\\([^)]*\\)/g, '').trim();\n  pergunta = pergunta.charAt(0).toUpperCase() + pergunta.slice(1);\n}\nconst empresa = String(lead.nome || lead.negocio || '').trim();\nlet tel = String(lead.telefone_normalizado || '').replace(/\\D/g, '');\nif (tel && !tel.startsWith('55')) tel = '55' + tel;\nconst brt = new Date(new Date().toLocaleString('en-US', { timeZone: 'America/Sao_Paulo' }));\nconst min = brt.getHours() * 60 + brt.getMinutes();\nconst dentroJanela = (min >= 540 && min <= 710) || (min >= 840 && min <= 1070);\nlet motivo = '';\nif (wf.robo_resposta_enviada_em) motivo = 'ja_enviada';\nelse if (!pergunta) motivo = 'sem_pergunta';\nelse if (!tel) motivo = 'sem_telefone';\nelse if (MODO === 'producao' && !dentroJanela) motivo = 'fora_da_janela';\nelse if (MODO === 'producao' && !envio.channel_session_id) motivo = 'sem_canal';\nconst saud = empresa ? 'Oi, ' + empresa + '!' : 'Oi!';\n// curta, repete a oferta original, sem apontar defeito no atendimento do lead (versão de 03/11/2026)\nconst perguntaMin = pergunta.charAt(0).toLowerCase() + pergunta.slice(1);\nconst msg_b = saud + ' Aqui é o Hamilton, da Agência OnlineAgora. Vi que minha mensagem caiu no automático 🙂 Quando alguém puder, me conta: ' + perguntaMin;\nreturn { json: { modo: MODO, pode_enviar: motivo === '', motivo_skip: motivo, msg_b, chatId: tel + '@c.us', telefone: tel, empresa, pergunta, lead_id: lead.lead_id, contact_id: lead.contact_id, conversation_id: lead.conversation_id, channel_session_id: envio.channel_session_id || null } };"
+        "jsCode": "const MODO = 'producao'; // 25/11/2026: autonomia liberada pelo Hamilton (antes 'simulacao') // 'simulacao' = so mostra o texto ao Hamilton | 'producao' = envia ao lead\nconst lead = $('Montar Bloqueio Robô').first().json;\nconst envio = $json || {};\nconst bloq = $('Bloquear Lead Robô (CRM)').first().json || {};\nconst cf = (bloq.custom_fields && typeof bloq.custom_fields === 'object') ? bloq.custom_fields : {};\nconst wf = cf.wf01 || {};\nconst corpo = String(envio.body || '');\nconst partes = corpo.split(/\\n\\s*\\n/);\n// formato com linha em branco: pergunta = tudo após a 1ª linha em branco\nlet pergunta = (partes.length > 1 ? partes.slice(1).join(' ') : '').replace(/\\s+/g, ' ').trim();\nif (!pergunta) {\n  // variantes de um parágrafo só (ex.: CASAMENTO_B): \"... Dúvida rápida: <pergunta>? ...\"\n  const m = corpo.replace(/\\s+/g, ' ').match(/d[úu]vida r[áa]pida:\\s*([^?]*\\?)/i);\n  if (m) pergunta = m[1].replace(/\\s*\\([^)]*\\)/g, '').trim();\n  pergunta = pergunta.charAt(0).toUpperCase() + pergunta.slice(1);\n}\n// 25/11/2026: nome do Google Maps vem com cauda de SEO (\"Ateliê Italínea - Móveis Planejados em Santo André, ...\"): corta em ' - ', ' | ', ' – ', ',' e '('\nlet empresa = String(lead.nome || lead.negocio || '').split(/\\s[-|–—]\\s|,|\\(/)[0].trim();\nif (empresa.length > 40) empresa = empresa.slice(0, 40).replace(/\\s+\\S*$/, '').trim();\nlet tel = String(lead.telefone_normalizado || '').replace(/\\D/g, '');\nif (tel && !tel.startsWith('55')) tel = '55' + tel;\nconst brt = new Date(new Date().toLocaleString('en-US', { timeZone: 'America/Sao_Paulo' }));\nconst min = brt.getHours() * 60 + brt.getMinutes();\nconst dentroJanela = (min >= 540 && min <= 710) || (min >= 840 && min <= 1070);\nlet motivo = '';\nif (wf.robo_resposta_enviada_em) motivo = 'ja_enviada';\nelse if (!pergunta) motivo = 'sem_pergunta';\nelse if (!tel) motivo = 'sem_telefone';\nelse if (MODO === 'producao' && !dentroJanela) motivo = 'fora_da_janela';\nelse if (MODO === 'producao' && !envio.channel_session_id) motivo = 'sem_canal';\nconst saud = empresa ? 'Oi, ' + empresa + '!' : 'Oi!';\n// curta, repete a oferta original, sem apontar defeito no atendimento do lead (versão de 03/11/2026)\nconst perguntaMin = pergunta.charAt(0).toLowerCase() + pergunta.slice(1);\nconst msg_b = saud + ' Aqui é o Hamilton, da Agência OnlineAgora. Vi que minha mensagem caiu no automático 🙂 Quando alguém puder, me conta: ' + perguntaMin;\nreturn { json: { modo: MODO, pode_enviar: motivo === '', motivo_skip: motivo, msg_b, chatId: tel + '@c.us', telefone: tel, empresa, pergunta, lead_id: lead.lead_id, contact_id: lead.contact_id, conversation_id: lead.conversation_id, channel_session_id: envio.channel_session_id || null } };"
       }
     },
     {
@@ -471,6 +474,7 @@
     {
       "id": "5a34a1c3-4d16-4de0-9819-3c7d0e8bd911",
       "name": "Aguardar Antes da Mensagem B",
+      "webhookId": "c4c3168d-16fc-442d-b510-5a00e453f9f4",
       "type": "n8n-nodes-base.wait",
       "typeVersion": 1.1,
       "position": [
@@ -481,8 +485,7 @@
         "resume": "timeInterval",
         "amount": "={{ 45 + Math.floor(Math.random() * 76) }}",
         "unit": "seconds"
-      },
-      "webhookId": "c4c3168d-16fc-442d-b510-5a00e453f9f4"
+      }
     },
     {
       "id": "02362f1a-e306-4b8a-8023-a5436e5bcb2e",
@@ -1146,11 +1149,11 @@
     "timezone": "America/Sao_Paulo",
     "binaryMode": "separate",
     "timeSavedMode": "fixed",
-    "callerPolicy": "workflowsFromSameOwner"
+    "callerPolicy": "workflowsFromSameOwner",
+    "availableInMCP": true
   },
   "meta": {
-    "exportado_em": "2026-11-11",
-    "n8n_workflow_id": "izN7M73xkEIIWFXJ",
-    "versao_ativa": "7c87758f-ae21-47f1-a0dd-5f9532f75fb2"
+    "exportado_em": "2026-12-14",
+    "ativo": true
   }
 }

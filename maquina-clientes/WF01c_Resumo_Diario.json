@@ -40,7 +40,7 @@
         "jsonHeaders": "{\"apikey\": \"<SUPABASE_ANON_KEY>\"}",
         "sendBody": true,
         "specifyBody": "json",
-        "jsonBody": "={{ JSON.stringify({ p_channel: \"4bff8eed-ec5c-40c7-a114-614bb28fd1d2\" }) }}",
+        "jsonBody": "={{ JSON.stringify({ p_channel: \"<CRM_CANAL_ID>\" }) }}",
         "options": {}
       },
       "credentials": {
@@ -130,11 +130,11 @@
   },
   "settings": {
     "timezone": "America/Sao_Paulo",
-    "executionOrder": "v1"
+    "executionOrder": "v1",
+    "availableInMCP": true
   },
   "meta": {
-    "exportado_em": "2026-11-11",
-    "n8n_workflow_id": "uKZ6zRBjAFBRTKPa",
-    "versao_ativa": "ff3d684e-98ed-4916-b7df-89cf4a9a9af5"
+    "exportado_em": "2026-12-14",
+    "ativo": true
   }
 }

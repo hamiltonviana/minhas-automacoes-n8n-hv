@@ -36,7 +36,7 @@
         "genericAuthType": "httpHeaderAuth",
         "sendQuery": true,
         "specifyQuery": "json",
-        "jsonQuery": "{\"organization_id\": \"eq.<ORGANIZATION_ID>\", \"stage_id\": \"in.(03dea7bf-9c4d-4f22-98b2-0fd7aa27f9f8,4c26d63e-606d-49d9-8daf-fd5c4e8c7f55)\", \"status\": \"eq.open\", \"select\": \"id,contact_id,stage_id,custom_fields,contacts(name,phone_number)\", \"limit\": \"100\"}",
+        "jsonQuery": "{\"organization_id\": \"eq.<ORGANIZATION_ID>\", \"or\": \"(stage_id.in.(03dea7bf-9c4d-4f22-98b2-0fd7aa27f9f8,4c26d63e-606d-49d9-8daf-fd5c4e8c7f55),and(stage_id.eq.7fa87712-ec7f-4596-b5e9-56e0933f109a,source_metadata->>nicho.ilike.*manipula*),and(stage_id.eq.7fa87712-ec7f-4596-b5e9-56e0933f109a,custom_fields->wf01->>robo_resposta_enviada_em.not.is.null))\", \"status\": \"eq.open\", \"select\": \"id,contact_id,stage_id,custom_fields,source_metadata,contacts(name,phone_number,last_activity_at)\", \"limit\": \"500\"}",
         "sendHeaders": true,
         "specifyHeaders": "json",
         "jsonHeaders": "{\"apikey\": \"<SUPABASE_ANON_KEY>\"}",
@@ -47,7 +47,8 @@
           "id": "hLo1AcqYC7KJlPzN",
           "name": "Supabase CRM OAMG - Service Role (Authorization)"
         }
-      }
+      },
+      "alwaysOutputData": true
     },
     {
       "id": "e394cfd0-9f6a-48b8-96bb-1950bccedd24",
@@ -59,7 +60,7 @@
         0
       ],
       "parameters": {
-        "jsCode": "// Um item por lead em conversa; pula os que o Hamilton pausou no copiloto (wf02.pausado = true)\n// e os que seguem por outro canal (ex.: wf01.etapa = aguardando_resposta_email)\nconst out = [];\nfor (const item of $input.all()) {\n  const l = item.json || {};\n  if (!l.id) continue;\n  const cf = (l.custom_fields && typeof l.custom_fields === 'object') ? l.custom_fields : {};\n  const wf02 = cf.wf02 || {};\n  const wf01 = cf.wf01 || {};\n  if (wf02.pausado === true) continue;\n  if (/email/i.test(String(wf01.etapa || ''))) continue;\n  const c = l.contacts || {};\n  out.push({ json: {\n    lead_id: l.id,\n    contact_id: l.contact_id,\n    stage_id: l.stage_id,\n    empresa: String(c.name || '').trim(),\n    telefone: String(c.phone_number || '').replace(/\\D/g, ''),\n    wf01,\n    wf02\n  } });\n}\nreturn out;\n"
+        "jsCode": "// Um item por lead em conversa; pula os que o Hamilton pausou no copiloto (wf02.pausado = true)\n// e os que seguem por outro canal (ex.: wf01.etapa = aguardando_resposta_email).\n// Junta duas buscas: leads em conversa (Em Qualificação/Lead Quente + casos especiais de Contato Enviado)\n// e qualquer lead em Contato Enviado com atividade nas últimas 12h (14/12/2026: antes, resposta de nicho\n// não automático em Contato Enviado ficava parada sem ninguém ver).\n// Modo automático: leads dos nichos em AUTO_NICHOS que respondem à Mensagem 1 (etapa Contato Enviado)\n// passam a ser atendidos sem revisão do Hamilton (wf02.auto_iniciado = true), até pedirem preço,\n// desconfiarem, recusarem ou quererem marcar: aí o automático pausa para o lead (wf02.auto_pausado = true).\n// Os outros nichos que respondem à Mensagem 1 vão para o copiloto (sugestão para o Hamilton aprovar).\nconst AUTO_NICHOS = ['farmácia de manipulação'];\nconst CONTATO_ENVIADO = '7fa87712-ec7f-4596-b5e9-56e0933f109a';\nconst H = 3600 * 1000;\nconst agora = Date.now();\nconst itens = $('Buscar Leads em Conversa').all().concat($input.all());\nconst vistos = new Set();\nconst out = [];\nfor (const item of itens) {\n  const l = item.json || {};\n  if (!l.id || vistos.has(l.id)) continue;\n  vistos.add(l.id);\n  const cf = (l.custom_fields && typeof l.custom_fields === 'object') ? l.custom_fields : {};\n  const wf02 = cf.wf02 || {};\n  const wf01 = cf.wf01 || {};\n  if (wf02.pausado === true) continue;\n  if (/email/i.test(String(wf01.etapa || ''))) continue;\n  const c = l.contacts || {};\n  const nicho = String(((l.source_metadata || {}).nicho) || '').trim();\n  const autoNicho = AUTO_NICHOS.includes(nicho.toLowerCase());\n  const origemCE = l.stage_id === CONTATO_ENVIADO;\n  // posB: o WF01b achou robô e o WF01c mandou a Mensagem B; a próxima resposta costuma ser de uma pessoa.\n  const posB = origemCE && !!wf01.robo_resposta_enviada_em;\n  if (origemCE) {\n    const bloqueio = posB ? /sem_whatsapp|sem_interesse|empresa_errada|descartado/i : /robo|meta_ai|sem_whatsapp|sem_interesse|empresa_errada|descartado/i;\n    if (bloqueio.test(String(wf01.status || ''))) continue;\n    const act = c.last_activity_at ? new Date(c.last_activity_at).getTime() : 0;\n    if (!act || agora - act > 12 * H) continue; // só conversas com movimento recente\n  }\n  out.push({ json: {\n    lead_id: l.id,\n    contact_id: l.contact_id,\n    stage_id: l.stage_id,\n    empresa: String(c.name || '').trim(),\n    telefone: String(c.phone_number || '').replace(/\\D/g, ''),\n    nicho,\n    auto: autoNicho && !posB && wf02.auto_pausado !== true && (origemCE || wf02.auto_iniciado === true),\n    origem_ce: origemCE,\n    pos_b: posB,\n    wf01,\n    wf02\n  } });\n}\nreturn out;\n"
       }
     },
     {
@@ -100,7 +101,7 @@
         0
       ],
       "parameters": {
-        "jsCode": "// Decide quais leads precisam de sugestão agora e monta o pedido para o Claude.\n// modo 'resposta': o lead mandou mensagem e ninguém respondeu ainda.\n// modo 'followup': a última mensagem é nossa e o lead sumiu (1º lembrete em 24h, 2º 48h depois, no máximo 2).\nconst LINK_AGENDA = 'https://calendar.app.google/nTdCMvHLeZo7eLLL8';\nconst MODELO = 'claude-opus-5-5';\nconst MAX_POR_EXECUCAO = 3;\nconst H = 3600 * 1000;\nconst NL = String.fromCharCode(10);\nconst agora = Date.now();\nconst ETAPAS = {\n  '03dea7bf-9c4d-4f22-98b2-0fd7aa27f9f8': 'Em Qualificação',\n  '4c26d63e-606d-49d9-8daf-fd5c4e8c7f55': 'Lead Quente'\n};\nconst fmt = (ts) => new Date(ts).toLocaleString('pt-BR', { timeZone: 'America/Sao_Paulo', weekday: 'short', day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' });\nconst corpo = (m) => {\n  const b = String(m.body || '').trim();\n  if (b) return b;\n  return '[' + (m.type || 'mídia') + ' sem texto]';\n};\n\nconst leads = $('Code - Normalizar Leads').all().map(i => i.json);\nconst msgs = $input.all().map(i => i.json).filter(m => m && m.id && m.contact_id);\n\nconst SYSTEM = [\n  'Você escreve mensagens de WhatsApp em nome do Hamilton, da Agência OnlineAgora, para donos e atendentes de negócios locais (farmácias de manipulação, clínicas, studios, lojas) que já responderam a uma prospecção dele.',\n  '',\n  'O que o Hamilton oferece: automação no WhatsApp do próprio negócio para não perder cliente. Exemplos: quem pediu orçamento e sumiu recebe um retorno automático no tempo certo (no mesmo dia ou no dia seguinte, perguntando se ficou dúvida); lembretes quando algo fica pronto; quem demonstra interesse cai direto para a equipe responder; e o negócio passa a ver quantos orçamentos viraram venda depois do lembrete. Funciona com o processo que eles já têm, só tira a dependência de alguém lembrar.',\n  '',\n  'Objetivo da conversa: marcar uma conversa de 15 minutos com o Hamilton. Link para o lead escolher o horário: ' + LINK_AGENDA,\n  '',\n  'Regras de escrita:',\n  '- Português do Brasil, tom humano, simpático e direto, como o Hamilton escreveria no celular. Nada de linguagem de vendedor ou de robô.',\n  '- Curto: no máximo 3 frases curtas, em até 2 parágrafos. No máximo 1 emoji.',\n  '- Responda primeiro ao que a pessoa disse ou perguntou. Valorize o que ela já faz bem antes de propor algo.',\n  '- Termine com uma pergunta simples ou com o convite para os 15 minutos.',\n  '- Mande o link da agenda quando a pessoa mostrar abertura (confirmou a dor, perguntou como funciona, perguntou preço, pediu proposta). Não mande o link duas vezes seguidas se ele já foi enviado e a pessoa não reagiu a ele; nesse caso ofereça também \"ou me diz um horário que eu encaixo\".',\n  '- Nunca fale preço, prazo ou valores. Se perguntarem, diga que depende do volume e do jeito que eles atendem, e que nos 15 minutos o Hamilton mostra e passa os valores.',\n  '- Nunca invente números, casos de clientes, resultados, integrações ou garantias. Nunca critique o robô, o atendimento ou o processo deles.',\n  '- Não se apresente de novo se o Hamilton já se apresentou na conversa. Não diga que é uma IA.',\n  '',\n  'Quando NÃO sugerir mensagem (acao = \"avisar_hamilton\"): pedido de contrato, proposta formal por escrito, dúvida técnica específica (integração com sistema X, API, LGPD), reclamação, assunto pessoal, pedido para falar por ligação agora, ou qualquer coisa que você não saiba responder com segurança.',\n  'Quando acao = \"nada\": a última mensagem do lead não pede resposta (ex.: só \"ok\", \"👍\", figurinha) e o Hamilton já fez a pergunta ou o convite.',\n  '',\n  'etapa_sugerida: \"agendado\" se o lead disse que marcou ou combinou horário; \"lead_quente\" se pediu preço, proposta ou demonstrou interesse claro; \"descartado\" se disse que não tem interesse; senão \"manter\".',\n  'motivo: uma frase curta, para o Hamilton, explicando a leitura da conversa.'\n].join(NL);\n\nconst out = [];\nfor (const l of leads) {\n  if (out.length >= MAX_POR_EXECUCAO) break;\n  const ms = msgs.filter(m => m.contact_id === l.contact_id)\n    .sort((a, b) => new Date(a.created_at) - new Date(b.created_at));\n  if (!ms.length) continue;\n  const wf2 = l.wf02 || {};\n  const last = ms[ms.length - 1];\n  const lastTs = new Date(last.created_at).getTime();\n  const inbounds = ms.filter(m => m.direction === 'inbound');\n  const lastIn = inbounds[inbounds.length - 1];\n  if (!lastIn) continue; // lead nunca respondeu: não é conversa\n  let modo = null;\n  let fu = { anchor: null, count: 0 };\n  if (last.direction === 'inbound') {\n    if (agora - lastTs < 90 * 1000) continue; // espera o lead terminar de digitar\n    if (agora - lastTs > 12 * H) continue;   // resposta velha demais: o Hamilton resolve\n    if (wf2.ultima_inbound_processada === last.id) continue;\n    modo = 'resposta';\n  } else {\n    const count = (wf2.fu_anchor === lastIn.id) ? Number(wf2.fu_count || 0) : 0;\n    if (count >= 2) continue;\n    const ref = count === 0 ? lastTs : Math.max(lastTs, new Date(wf2.fu_ultimo_em || 0).getTime());\n    const espera = count === 0 ? 24 * H : 48 * H;\n    if (agora - ref < espera) continue;\n    if (agora - lastTs > 10 * 24 * H) continue; // conversa parada há mais de 10 dias: não insiste\n    modo = 'followup';\n    fu = { anchor: lastIn.id, count };\n  }\n\n  const historico = ms.slice(-30).map(m => '[' + fmt(m.created_at) + '] ' + (m.direction === 'inbound' ? 'Lead' : 'Hamilton') + ': ' + corpo(m)).join(NL + NL);\n  const linkJaEnviado = ms.some(m => m.direction === 'outbound' && String(m.body || '').includes('calendar.app.google'));\n  let tarefa;\n  if (modo === 'resposta') {\n    tarefa = 'Escreva a próxima mensagem do Hamilton respondendo ao lead.';\n  } else if (fu.count === 0) {\n    tarefa = 'O lead não responde há mais de 24 horas. Escreva o 1º lembrete (follow-up): leve, retomando o último assunto em poucas palavras. ' + (linkJaEnviado ? 'O link da agenda já foi enviado: lembre dele e ofereça também que a pessoa diga um horário que o Hamilton encaixa.' : 'Convide para os 15 minutos com o link da agenda.');\n  } else {\n    tarefa = 'O lead continua sem responder, mesmo depois de um lembrete. Escreva o 2º e último lembrete: bem curto, sem pressão, deixando a porta aberta (ex.: fica à vontade, quando fizer sentido é só me chamar) e repetindo o link da agenda.';\n  }\n  const user = [\n    'Agora: ' + fmt(agora),\n    'Empresa: ' + (l.empresa || '(sem nome)'),\n    'Etapa no CRM: ' + (ETAPAS[l.stage_id] || 'em conversa'),\n    'Link da agenda já enviado nesta conversa: ' + (linkJaEnviado ? 'sim' : 'não'),\n    '',\n    'Conversa no WhatsApp (mais antiga primeiro):',\n    historico,\n    '',\n    'Tarefa: ' + tarefa\n  ].join(NL);\n\n  const body = {\n    model: MODELO,\n    max_tokens: 4000,\n    output_config: {\n      effort: 'medium',\n      format: { type: 'json_schema', schema: {\n        type: 'object',\n        properties: {\n          acao: { type: 'string', enum: ['sugerir', 'avisar_hamilton', 'nada'] },\n          texto: { type: 'string', description: 'A mensagem pronta para enviar ao lead (vazia se acao não for sugerir).' },\n          motivo: { type: 'string' },\n          etapa_sugerida: { type: 'string', enum: ['manter', 'lead_quente', 'agendado', 'descartado'] }\n        },\n        required: ['acao', 'texto', 'motivo', 'etapa_sugerida'],\n        additionalProperties: false\n      } }\n    },\n    fallbacks: 'default',\n    system: SYSTEM,\n    messages: [{ role: 'user', content: user }]\n  };\n\n  let tel = l.telefone;\n  if (tel && !tel.startsWith('55')) tel = '55' + tel;\n  out.push({ json: {\n    lead_id: l.lead_id,\n    contact_id: l.contact_id,\n    empresa: l.empresa,\n    telefone: tel,\n    chatId: tel + '@c.us',\n    conversation_id: last.conversation_id,\n    channel_session_id: (ms.slice().reverse().find(m => m.channel_session_id) || {}).channel_session_id || null,\n    modo,\n    fu_anchor: fu.anchor,\n    fu_count: fu.count,\n    ultima_msg_id: last.id,\n    ultima_msg_em: last.created_at,\n    ultima_do_lead: corpo(lastIn).substring(0, 300),\n    claude_body: JSON.stringify(body)\n  } });\n}\nreturn out;\n"
+        "jsCode": "// Decide quais leads precisam de sugestão agora e monta o pedido para o Claude.\n// modo 'resposta': o lead mandou mensagem e ninguém respondeu ainda.\n// modo 'followup': a última mensagem é nossa e o lead sumiu (1º lembrete em 24h, 2º 48h depois, no máximo 2).\n// Leads com auto = true (nichos do modo automático) recebem instruções extras: o texto sai sem revisão,\n// então preço, desconfiança, recusa e agendamento voltam para o Hamilton.\nconst LINK_AGENDA = 'https://calendar.app.google/nTdCMvHLeZo7eLLL8';\nconst MODELO = 'claude-opus-5-5';\nconst MAX_POR_EXECUCAO = 3;\nconst AUTO_DESDE = '2026-11-18T21:50:00Z'; // respostas à Mensagem 1 anteriores a isto ficam com o Hamilton\nconst H = 3600 * 1000;\nconst MIN = 60 * 1000;\nconst NL = String.fromCharCode(10);\nconst agora = Date.now();\nconst ETAPAS = {\n  '03dea7bf-9c4d-4f22-98b2-0fd7aa27f9f8': 'Em Qualificação',\n  '4c26d63e-606d-49d9-8daf-fd5c4e8c7f55': 'Lead Quente',\n  '7fa87712-ec7f-4596-b5e9-56e0933f109a': 'Contato Enviado (acabou de responder à 1ª mensagem)'\n};\nconst fmt = (ts) => new Date(ts).toLocaleString('pt-BR', { timeZone: 'America/Sao_Paulo', weekday: 'short', day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' });\nconst corpo = (m) => {\n  const b = String(m.body || '').trim();\n  if (b) return b;\n  return '[' + (m.type || 'mídia') + ' sem texto]';\n};\n\nconst leads = $('Code - Normalizar Leads').all().map(i => i.json);\nconst msgs = $input.all().map(i => i.json).filter(m => m && m.id && m.contact_id);\n\nconst SYSTEM = [\n  'Você escreve mensagens de WhatsApp em nome do Hamilton, da Agência OnlineAgora, para donos e atendentes de negócios locais (farmácias de manipulação, clínicas, studios, lojas) que já responderam a uma prospecção dele.',\n  '',\n  'O que o Hamilton oferece: automação no WhatsApp do próprio negócio para não perder cliente. Exemplos: quem pediu orçamento e sumiu recebe um retorno automático no tempo certo (no mesmo dia ou no dia seguinte, perguntando se ficou dúvida); lembretes quando algo fica pronto; quem demonstra interesse cai direto para a equipe responder; e o negócio passa a ver quantos orçamentos viraram venda depois do lembrete. Funciona com o processo que eles já têm, só tira a dependência de alguém lembrar.',\n  '',\n  'Objetivo da conversa: marcar uma conversa de 15 minutos com o Hamilton. Link para o lead escolher o horário: ' + LINK_AGENDA,\n  '',\n  'Regras de escrita:',\n  '- Português do Brasil, tom humano, simpático e direto, como o Hamilton escreveria no celular. Nada de linguagem de vendedor ou de robô.',\n  '- Curto: no máximo 3 frases curtas, em até 2 parágrafos. No máximo 1 emoji.',\n  '- Responda primeiro ao que a pessoa disse ou perguntou. Valorize o que ela já faz bem antes de propor algo.',\n  '- Termine com uma pergunta simples ou com o convite para os 15 minutos.',\n  '- Mande o link da agenda quando a pessoa mostrar abertura (confirmou a dor, perguntou como funciona, pediu proposta). Ao convidar, sugira dois dias concretos (ex.: \"amanhã ou sexta?\") além do link. Não mande o link duas vezes seguidas se ele já foi enviado e a pessoa não reagiu a ele; nesse caso ofereça \"ou me diz um horário que eu encaixo\".',\n  '- Nunca fale preço, prazo ou valores. Se perguntarem, diga que depende do volume e do jeito que eles atendem, e que nos 15 minutos o Hamilton mostra e passa os valores.',\n  '- Nunca invente números, casos de clientes, resultados, integrações ou garantias. Nunca critique o robô, o atendimento ou o processo deles.',\n  '- Não se apresente de novo se o Hamilton já se apresentou na conversa. Se ainda não se apresentou, comece com \"Aqui é o Hamilton, da Agência OnlineAgora\". Não diga que é uma IA.',\n  '',\n  'Quando NÃO sugerir mensagem (acao = \"avisar_hamilton\"): pedido de contrato, proposta formal por escrito, dúvida técnica específica (integração com sistema X, API, LGPD), reclamação, assunto pessoal, pedido para falar por ligação agora, ou qualquer coisa que você não saiba responder com segurança.',\n  'Quando acao = \"robo\": a última mensagem do lead parece resposta automática (menu de opções, boas-vindas padrão, mensagem de ausência, assistente virtual, link de cardápio ou catálogo).',\n  'Quando acao = \"nada\": a última mensagem do lead não pede resposta (ex.: só \"ok\", \"👍\", figurinha) e o Hamilton já fez a pergunta ou o convite.',\n  '',\n  'etapa_sugerida: \"agendado\" se o lead disse que marcou ou combinou horário; \"lead_quente\" se pediu preço, proposta ou demonstrou interesse claro; \"descartado\" se disse que não tem interesse; senão \"manter\".',\n  'motivo: uma frase curta, para o Hamilton, explicando a leitura da conversa.'\n].join(NL);\n\nconst REGRAS_AUTO = [\n  'MODO AUTOMÁTICO: o texto que você escrever será enviado ao lead SEM revisão do Hamilton.',\n  'Por isso use acao = \"avisar_hamilton\" (texto vazio) também quando:',\n  '- a pessoa perguntar preço, valor, quanto custa, mensalidade ou pedir proposta;',\n  '- mostrar desconfiança (golpe, já foi enganada, pergunta se é robô, pergunta quem passou o número);',\n  '- disser que não tem interesse, recusar ou pedir para não mandar mais mensagem;',\n  '- disser que já tem agência, sistema ou ferramenta que faz isso;',\n  '- quiser marcar um horário específico, disser que marcou, ou pedir ligação;',\n  '- a conversa sair do roteiro (reclamação, assunto pessoal, pergunta que você não sabe responder).',\n  'Na dúvida, avise o Hamilton em vez de responder.'\n].join(NL);\n\nconst out = [];\nfor (const l of leads) {\n  if (out.length >= MAX_POR_EXECUCAO) break;\n  const ms = msgs.filter(m => m.contact_id === l.contact_id)\n    .sort((a, b) => new Date(a.created_at) - new Date(b.created_at));\n  if (!ms.length) continue;\n  const wf2 = l.wf02 || {};\n  const last = ms[ms.length - 1];\n  const lastTs = new Date(last.created_at).getTime();\n  const inbounds = ms.filter(m => m.direction === 'inbound');\n  const lastIn = inbounds[inbounds.length - 1];\n  if (!lastIn) continue; // lead nunca respondeu: não é conversa\n  let modo = null;\n  let fu = { anchor: null, count: 0 };\n  if (l.origem_ce) {\n    // Resposta à Mensagem 1 de um nicho automático: só responde, nunca faz follow-up daqui.\n    if (last.direction !== 'inbound') continue;\n    if (l.pos_b) {\n      // Só respostas que chegaram depois da Mensagem B (a resposta do robô antes dela não conta).\n      const envB = new Date((l.wf01 || {}).robo_resposta_enviada_em || 0).getTime();\n      if (!envB || lastTs <= envB) continue;\n    } else {\n      if (lastTs < new Date(AUTO_DESDE).getTime()) continue;\n      // Dá tempo para o WF01b (robô) olhar primeiro: nos primeiros 35 min do envio, espera a resposta ter 10 min.\n      const env1 = new Date((l.wf01 || {}).mensagem1_enviada_em || 0).getTime();\n      if (agora - env1 < 35 * MIN && agora - lastTs < 10 * MIN) continue;\n    }\n  }\n  if (last.direction === 'inbound') {\n    if (agora - lastTs < 90 * 1000) continue; // espera o lead terminar de digitar\n    if (agora - lastTs > 12 * H) continue;   // resposta velha demais: o Hamilton resolve\n    if (wf2.ultima_inbound_processada === last.id) continue;\n    modo = 'resposta';\n  } else {\n    const count = (wf2.fu_anchor === lastIn.id) ? Number(wf2.fu_count || 0) : 0;\n    if (count >= 2) continue;\n    const ref = count === 0 ? lastTs : Math.max(lastTs, new Date(wf2.fu_ultimo_em || 0).getTime());\n    const espera = count === 0 ? 24 * H : 48 * H;\n    if (agora - ref < espera) continue;\n    if (agora - lastTs > 10 * 24 * H) continue; // conversa parada há mais de 10 dias: não insiste\n    modo = 'followup';\n    fu = { anchor: lastIn.id, count };\n  }\n\n  const historico = ms.slice(-30).map(m => '[' + fmt(m.created_at) + '] ' + (m.direction === 'inbound' ? 'Lead' : 'Hamilton') + ': ' + corpo(m)).join(NL + NL);\n  const linkJaEnviado = ms.some(m => m.direction === 'outbound' && String(m.body || '').includes('calendar.app.google'));\n  let tarefa;\n  if (modo === 'resposta') {\n    tarefa = 'Escreva a próxima mensagem do Hamilton respondendo ao lead.';\n  } else if (fu.count === 0) {\n    tarefa = 'O lead não responde há mais de 24 horas. Escreva o 1º lembrete (follow-up): leve, retomando o último assunto em poucas palavras. ' + (linkJaEnviado ? 'O link da agenda já foi enviado: lembre dele e ofereça também que a pessoa diga um horário que o Hamilton encaixa.' : 'Convide para os 15 minutos com o link da agenda.');\n  } else {\n    tarefa = 'O lead continua sem responder, mesmo depois de um lembrete. Escreva o 2º e último lembrete: bem curto, sem pressão, deixando a porta aberta (ex.: fica à vontade, quando fizer sentido é só me chamar) e repetindo o link da agenda.';\n  }\n  const user = [\n    'Agora: ' + fmt(agora),\n    'Empresa: ' + (l.empresa || '(sem nome)'),\n    'Nicho: ' + (l.nicho || '(não informado)'),\n    'Etapa no CRM: ' + (ETAPAS[l.stage_id] || 'em conversa'),\n    'Link da agenda já enviado nesta conversa: ' + (linkJaEnviado ? 'sim' : 'não'),\n    '',\n    'Conversa no WhatsApp (mais antiga primeiro):',\n    historico,\n    '',\n    'Tarefa: ' + tarefa\n  ].concat(l.auto ? ['', REGRAS_AUTO] : []).join(NL);\n\n  const body = {\n    model: MODELO,\n    max_tokens: 4000,\n    output_config: {\n      effort: 'medium',\n      format: { type: 'json_schema', schema: {\n        type: 'object',\n        properties: {\n          acao: { type: 'string', enum: ['sugerir', 'avisar_hamilton', 'robo', 'nada'] },\n          texto: { type: 'string', description: 'A mensagem pronta para enviar ao lead (vazia se acao não for sugerir).' },\n          motivo: { type: 'string' },\n          etapa_sugerida: { type: 'string', enum: ['manter', 'lead_quente', 'agendado', 'descartado'] }\n        },\n        required: ['acao', 'texto', 'motivo', 'etapa_sugerida'],\n        additionalProperties: false\n      } }\n    },\n    fallbacks: 'default',\n    system: SYSTEM,\n    messages: [{ role: 'user', content: user }]\n  };\n\n  let tel = l.telefone;\n  if (tel && !tel.startsWith('55')) tel = '55' + tel;\n  out.push({ json: {\n    lead_id: l.lead_id,\n    contact_id: l.contact_id,\n    stage_id: l.stage_id,\n    empresa: l.empresa,\n    telefone: tel,\n    chatId: tel + '@c.us',\n    conversation_id: last.conversation_id,\n    channel_session_id: (ms.slice().reverse().find(m => m.channel_session_id) || {}).channel_session_id || null,\n    modo,\n    auto: !!l.auto,\n    origem_ce: !!l.origem_ce,\n    pos_b: !!l.pos_b,\n    fu_anchor: fu.anchor,\n    fu_count: fu.count,\n    ultima_msg_id: last.id,\n    ultima_msg_em: last.created_at,\n    ultima_do_lead: corpo(lastIn).substring(0, 300),\n    claude_body: JSON.stringify(body)\n  } });\n}\nreturn out;\n"
       }
     },
     {
@@ -108,6 +109,7 @@
       "name": "Claude - Sugerir Resposta",
       "type": "n8n-nodes-base.httpRequest",
       "typeVersion": 4.2,
+      "onError": "continueRegularOutput",
       "position": [
         1120,
         0
@@ -132,7 +134,6 @@
           }
         }
       },
-      "onError": "continueRegularOutput",
       "credentials": {
         "anthropicApi": {
           "id": "fWiVAKzrIVBC5GBX",
@@ -145,6 +146,7 @@
       "name": "Ler Lead Atual",
       "type": "n8n-nodes-base.httpRequest",
       "typeVersion": 4.2,
+      "alwaysOutputData": true,
       "position": [
         1344,
         0
@@ -161,7 +163,6 @@
         "jsonHeaders": "{\"apikey\": \"<SUPABASE_ANON_KEY>\"}",
         "options": {}
       },
-      "alwaysOutputData": true,
       "credentials": {
         "httpHeaderAuth": {
           "id": "hLo1AcqYC7KJlPzN",
@@ -180,7 +181,7 @@
       ],
       "parameters": {
         "mode": "runOnceForEachItem",
-        "jsCode": "// Lê a resposta do Claude, grava a sugestão pendente (com token de uso único) e marca o lead como processado.\nconst NL = String.fromCharCode(10);\nconst d = $('Code - Decidir').item.json;\nconst r = $('Claude - Sugerir Resposta').item.json || {};\nconst atual = $json || {};\nconst cf = (atual.custom_fields && typeof atual.custom_fields === 'object') ? atual.custom_fields : null;\nif (!cf) return { json: { pular: true, motivo: 'lead_nao_lido' } };\nconst prev = cf.wf02 || {};\nconst agora = new Date().toISOString();\n\nlet s = null;\nlet erro = '';\nif (r.error) erro = 'erro_api: ' + String((r.error && r.error.message) || JSON.stringify(r.error)).substring(0, 200);\nelse if (r.stop_reason === 'refusal') erro = 'recusa_do_modelo';\nelse {\n  const blocos = (r.content || []).filter(b => b.type === 'text');\n  const txt = blocos.length ? blocos[blocos.length - 1].text : '';\n  try { s = JSON.parse(txt); } catch (e) { erro = 'resposta_invalida'; }\n}\nif (s && s.acao === 'sugerir' && !String(s.texto || '').trim()) { s.acao = 'avisar_hamilton'; s.motivo = 'sugestão veio vazia'; }\nconst acao = erro ? 'erro' : s.acao;\n\nconst wf02 = Object.assign({}, prev, { ultima_execucao_em: agora });\nif (d.modo === 'resposta') wf02.ultima_inbound_processada = d.ultima_msg_id;\nelse { wf02.fu_anchor = d.fu_anchor; wf02.fu_count = Number(d.fu_count || 0) + 1; wf02.fu_ultimo_em = agora; }\n\nlet token = '';\nlet link = '';\nif (acao === 'sugerir') {\n  while (token.length < 32) token += Math.random().toString(36).slice(2);\n  token = token.slice(0, 32);\n  wf02.pendente = {\n    token, texto: String(s.texto).trim(), modo: d.modo, fu_n: d.modo === 'followup' ? Number(d.fu_count || 0) + 1 : 0,\n    etapa_sugerida: s.etapa_sugerida, motivo: s.motivo,\n    chatId: d.chatId, telefone: d.telefone, empresa: d.empresa,\n    conversation_id: d.conversation_id, channel_session_id: d.channel_session_id, contact_id: d.contact_id,\n    ultima_msg_em: d.ultima_msg_em, criado_em: agora\n  };\n  link = 'https://webhook.hamiltonviana.com.br/webhook/wf02-copiloto?lead=' + d.lead_id + '&t=' + token;\n}\nconst rotulo = d.modo === 'resposta' ? 'resposta' : ('follow-up ' + (Number(d.fu_count || 0) + 1) + '/2');\nconst nota = '[' + agora + '] WF02 copiloto (' + rotulo + '): ' + (erro ? erro : (acao + ' - ' + (s.motivo || '')));\nwf02.log = ((prev.log || '') + NL + nota).trim().split(NL).slice(-30).join(NL);\nconst novo = Object.assign({}, cf, { wf02 });\n\nconst ETAPA = { manter: 'manter', lead_quente: 'Lead Quente', agendado: 'Agendado', descartado: 'Descartado' };\nconst empresa = d.empresa || d.telefone;\nlet aviso = '';\nif (acao === 'sugerir') {\n  aviso = '💬 Copiloto: ' + empresa + ' (' + rotulo + ')' + NL + NL\n    + (d.modo === 'resposta' ? 'Lead disse: \"' + d.ultima_do_lead + '\"' : 'Sem resposta do lead desde a sua última mensagem.') + NL + NL\n    + 'Sugestão (ainda NÃO enviada):' + NL + NL + String(s.texto).trim() + NL + NL\n    + '👉 Revisar, editar e enviar pelo 2144:' + NL + link + NL + NL\n    + 'Leitura: ' + (s.motivo || '') + (s.etapa_sugerida && s.etapa_sugerida !== 'manter' ? NL + 'Etapa sugerida no CRM: ' + ETAPA[s.etapa_sugerida] : '') + NL\n    + 'Se você responder antes pelo celular, a sugestão é descartada.';\n} else if (acao === 'avisar_hamilton') {\n  aviso = '⚠️ Copiloto: ' + empresa + ' precisa de você' + NL + NL\n    + 'Lead disse: \"' + d.ultima_do_lead + '\"' + NL + NL + 'Por quê: ' + (s.motivo || '') + NL + NL + 'Nenhuma sugestão foi gerada. Responda pelo celular.';\n} else if (acao === 'erro') {\n  aviso = '⚠️ Copiloto: não consegui gerar sugestão para ' + empresa + ' (' + erro + '). Responda pelo celular.';\n}\nreturn { json: { lead_id: d.lead_id, acao, avisar: aviso !== '', aviso, patch_body: JSON.stringify({ custom_fields: novo }) } };\n"
+        "jsCode": "// Lê a resposta do Claude, grava a sugestão pendente (com token de uso único) e marca o lead como processado.\n// MODO_AUTO: 'ligado' envia sozinho (via WF02b) os leads com auto = true; 'sombra' só avisa o que enviaria;\n// 'desligado' trata todo mundo como copiloto.\nconst MODO_AUTO = 'sombra';\n// 25/11/2026: recusa clara (etapa_sugerida = descartado) em qualquer nicho: o encerramento educado sai sozinho e o lead vai para Descartado.\nconst MODO_RECUSA = 'ligado';\nconst DESCARTADO = '07c2ca91-32b8-47a7-b44e-7f1d3a3ef388';\nconst EM_QUALIFICACAO = '03dea7bf-9c4d-4f22-98b2-0fd7aa27f9f8';\nconst NL = String.fromCharCode(10);\nconst d = $('Code - Decidir').item.json;\nconst r = $('Claude - Sugerir Resposta').item.json || {};\nconst atual = $json || {};\nconst cf = (atual.custom_fields && typeof atual.custom_fields === 'object') ? atual.custom_fields : null;\nif (!cf) return { json: { pular: true, motivo: 'lead_nao_lido', avisar: false, auto_enviar: false } };\nconst prev = cf.wf02 || {};\nconst prevWf01 = cf.wf01 || {};\nconst agora = new Date().toISOString();\nconst auto = d.auto && MODO_AUTO !== 'desligado' && prev.auto_pausado !== true;\n\nlet s = null;\nlet erro = '';\nif (r.error) erro = 'erro_api: ' + String((r.error && r.error.message) || JSON.stringify(r.error)).substring(0, 200);\nelse if (r.stop_reason === 'refusal') erro = 'recusa_do_modelo';\nelse {\n  const blocos = (r.content || []).filter(b => b.type === 'text');\n  const txt = blocos.length ? blocos[blocos.length - 1].text : '';\n  try { s = JSON.parse(txt); } catch (e) { erro = 'resposta_invalida'; }\n}\nif (s && s.acao === 'sugerir' && !String(s.texto || '').trim()) { s.acao = 'avisar_hamilton'; s.motivo = 'sugestão veio vazia'; }\nlet acao = erro ? 'erro' : s.acao;\n// O WF01b pode ter marcado robô entre a decisão e agora: nesse caso não mexe.\nif (d.origem_ce && !d.pos_b && /robo|meta_ai/i.test(String(prevWf01.status || ''))) acao = 'nada';\n\nconst wf02 = Object.assign({}, prev, { ultima_execucao_em: agora });\nif (d.modo === 'resposta') wf02.ultima_inbound_processada = d.ultima_msg_id;\nelse { wf02.fu_anchor = d.fu_anchor; wf02.fu_count = Number(d.fu_count || 0) + 1; wf02.fu_ultimo_em = agora; }\n\n// No automático, qualquer coisa fora do roteiro devolve o lead para o Hamilton de vez.\nif (auto && (acao === 'avisar_hamilton' || acao === 'robo' || acao === 'erro')) {\n  wf02.auto_pausado = true;\n  wf02.auto_pausado_em = agora;\n  wf02.auto_pausado_motivo = acao === 'erro' ? erro : (s.motivo || acao);\n}\n// Conversa aberta pelo automático: as próximas respostas desse lead também saem sozinhas.\nif (auto && d.origem_ce && acao === 'sugerir') wf02.auto_iniciado = true;\nconst autoRecusa = MODO_RECUSA === 'ligado' && acao === 'sugerir' && !!s && s.etapa_sugerida === 'descartado' && d.modo === 'resposta' && prev.auto_pausado !== true;\n\nlet token = '';\nlet link = '';\nif (acao === 'sugerir') {\n  while (token.length < 32) token += Math.random().toString(36).slice(2);\n  token = token.slice(0, 32);\n  wf02.pendente = {\n    token, texto: String(s.texto).trim(), modo: d.modo, fu_n: d.modo === 'followup' ? Number(d.fu_count || 0) + 1 : 0,\n    etapa_sugerida: s.etapa_sugerida, motivo: s.motivo,\n    chatId: d.chatId, telefone: d.telefone, empresa: d.empresa,\n    conversation_id: d.conversation_id, channel_session_id: d.channel_session_id, contact_id: d.contact_id,\n    ultima_msg_em: d.ultima_msg_em, criado_em: agora, automatico: auto || autoRecusa\n  };\n  link = 'https://webhook.hamiltonviana.com.br/webhook/wf02-copiloto?lead=' + d.lead_id + '&t=' + token;\n}\nconst rotulo = d.modo === 'resposta' ? 'resposta' : ('follow-up ' + (Number(d.fu_count || 0) + 1) + '/2');\nconst nota = '[' + agora + '] WF02 ' + (auto ? 'automático/' + MODO_AUTO : 'copiloto') + ' (' + rotulo + '): ' + (erro ? erro : (acao + ' - ' + ((s && s.motivo) || '')));\nwf02.log = ((prev.log || '') + NL + nota).trim().split(NL).slice(-30).join(NL);\nconst novo = Object.assign({}, cf, { wf02 });\n\n// Resposta de uma farmácia à Mensagem 1: vira conversa, como o Hamilton faz à mão.\nconst patch = {};\nif (d.origem_ce && (acao === 'sugerir' || acao === 'avisar_hamilton')) {\n  patch.stage_id = EM_QUALIFICACAO;\n  const quem = d.pos_b ? 'pessoa respondeu à Mensagem B (o robô era só a recepção)' : 'respondeu à Mensagem 1';\n  novo.wf01 = Object.assign({}, prevWf01, { etapa: 'em_conversa', status: 'em_conversa', bloqueado: false, observacoes: ((prevWf01.observacoes || '') + NL + '[' + agora + '] WF02: ' + quem + '; movido para Em Qualificação.').trim() });\n}\nif (autoRecusa) {\n  patch.stage_id = DESCARTADO;\n  patch.status = 'lost';\n  patch.lost_reason = 'sem_interesse';\n  patch.closed_at = agora;\n  novo.wf01 = Object.assign({}, novo.wf01 || prevWf01, { status: 'sem_interesse_agora', etapa: 'encerrado', bloqueado: true, observacoes: (((novo.wf01 || prevWf01).observacoes || '') + NL + '[' + agora + '] WF02: recusa clara; encerramento enviado sozinho e lead descartado.').trim() });\n  wf02.log = (wf02.log + NL + '[' + agora + '] WF02 recusa automática: ' + ((s && s.motivo) || '')).trim();\n}\npatch.custom_fields = novo;\n\nconst ETAPA = { manter: 'manter', lead_quente: 'Lead Quente', agendado: 'Agendado', descartado: 'Descartado' };\nconst empresa = d.empresa || d.telefone;\nconst auto_enviar = (auto && acao === 'sugerir' && MODO_AUTO === 'ligado') || autoRecusa;\nlet aviso = '';\nif (acao === 'sugerir' && auto_enviar) {\n  aviso = ''; // o aviso sai depois do envio automático\n} else if (acao === 'sugerir') {\n  aviso = (auto ? '🤖 [teste do automático] Eu enviaria sozinho para ' : '💬 Copiloto: ') + empresa + ' (' + rotulo + ')' + NL + NL\n    + (d.modo === 'resposta' ? 'Lead disse: \"' + d.ultima_do_lead + '\"' : 'Sem resposta do lead desde a sua última mensagem.') + NL + NL\n    + 'Sugestão (ainda NÃO enviada):' + NL + NL + String(s.texto).trim() + NL + NL\n    + '👉 Revisar, editar e enviar pelo 2144:' + NL + link + NL + NL\n    + 'Leitura: ' + (s.motivo || '') + (s.etapa_sugerida && s.etapa_sugerida !== 'manter' ? NL + 'Etapa sugerida no CRM: ' + ETAPA[s.etapa_sugerida] : '') + NL\n    + 'Se você responder antes pelo celular, a sugestão é descartada.';\n} else if (acao === 'avisar_hamilton' || acao === 'robo') {\n  aviso = '⚠️ ' + (auto ? 'Automático' : 'Copiloto') + ': ' + empresa + ' precisa de você' + NL + NL\n    + 'Lead disse: \"' + d.ultima_do_lead + '\"' + NL + NL + 'Por quê: ' + (acao === 'robo' ? 'parece resposta automática (robô). ' : '') + (s.motivo || '') + NL + NL\n    + 'Nenhuma mensagem foi enviada. Responda pelo celular.' + (auto ? NL + 'O automático foi pausado para este lead; daqui em diante ele volta para o copiloto.' : '');\n} else if (acao === 'erro') {\n  aviso = '⚠️ ' + (auto ? 'Automático' : 'Copiloto') + ': não consegui gerar mensagem para ' + empresa + ' (' + erro + '). Responda pelo celular.';\n}\nreturn { json: {\n  lead_id: d.lead_id, acao, avisar: aviso !== '', aviso, patch_body: JSON.stringify(patch),\n  auto_enviar, token, texto: acao === 'sugerir' ? String(s.texto).trim() : '', link, empresa,\n  contact_id: d.contact_id, ultima_msg_em: d.ultima_msg_em, ultima_do_lead: d.ultima_do_lead, rotulo\n} };\n"
       }
     },
     {
@@ -233,7 +234,7 @@
           },
           "conditions": [
             {
-              "leftValue": "={{ $(\"Code - Registrar Sugestão\").item.json.avisar }}",
+              "leftValue": "={{ $(\"Code - Registrar Sugestão\").item.json.avisar && !($(\"Code - Registrar Sugestão\").item.json.acao === 'robo' && $(\"Code - Decidir\").item.json.origem_ce && !$(\"Code - Decidir\").item.json.pos_b && !$(\"Code - Decidir\").item.json.auto) }}",
               "rightValue": "",
               "operator": {
                 "type": "boolean",
@@ -249,6 +250,7 @@
     {
       "id": "0a76be0e-bc1d-478f-bdc5-a04efc142ef9",
       "name": "WAHA - Avisar Hamilton",
+      "disabled": false,
       "type": "n8n-nodes-base.httpRequest",
       "typeVersion": 4.2,
       "position": [
@@ -268,13 +270,239 @@
         "jsonBody": "={{ JSON.stringify({ session: \"<WAHA_SESSION>\", chatId: \"<TELEFONE_HAMILTON>@c.us\", text: $(\"Code - Registrar Sugestão\").item.json.aviso }) }}",
         "options": {}
       },
-      "disabled": false,
       "credentials": {
         "httpHeaderAuth": {
           "id": "278bJV2LnxY8OmdN",
           "name": "WAHA CRM OAMG - API Key"
         }
       }
+    },
+    {
+      "id": "0445b3a9-6ceb-480a-9e98-d6ecbdb843b8",
+      "name": "IF - Enviar Automático?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        2016,
+        240
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose"
+          },
+          "conditions": [
+            {
+              "leftValue": "={{ $(\"Code - Registrar Sugestão\").item.json.auto_enviar }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        }
+      }
+    },
+    {
+      "id": "68ee0e6d-d9e8-4a85-914b-2671f9824226",
+      "name": "Esperar 1 a 3 min",
+      "webhookId": "ba270f79-708b-421d-86eb-93174916080f",
+      "type": "n8n-nodes-base.wait",
+      "typeVersion": 1.1,
+      "position": [
+        2240,
+        240
+      ],
+      "parameters": {
+        "resume": "timeInterval",
+        "amount": "={{ 60 + Math.floor(Math.random() * 120) }}",
+        "unit": "seconds"
+      }
+    },
+    {
+      "id": "7d4a2f27-764f-4398-8ff9-403475c2df3f",
+      "name": "Checar Mensagens Novas",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        2464,
+        240
+      ],
+      "parameters": {
+        "url": "https://<SUPABASE_PROJECT_REF>.supabase.co/rest/v1/messages",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendQuery": true,
+        "specifyQuery": "json",
+        "jsonQuery": "={{ (() => { const r = $(\"Code - Registrar Sugestão\").item.json; return JSON.stringify({ contact_id: \"eq.\" + r.contact_id, created_at: \"gt.\" + new Date(new Date(r.ultima_msg_em).getTime() + 1).toISOString(), select: \"id,direction,created_at\", limit: \"20\" }); })() }}",
+        "sendHeaders": true,
+        "specifyHeaders": "json",
+        "jsonHeaders": "{\"apikey\": \"<SUPABASE_ANON_KEY>\"}",
+        "options": {
+          "response": {
+            "response": {
+              "fullResponse": true,
+              "neverError": true
+            }
+          }
+        }
+      },
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "hLo1AcqYC7KJlPzN",
+          "name": "Supabase CRM OAMG - Service Role (Authorization)"
+        }
+      }
+    },
+    {
+      "id": "f9240d65-205c-4317-9576-5262f8054fc1",
+      "name": "Code - Confirmar Envio Automático",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        2688,
+        240
+      ],
+      "parameters": {
+        "mode": "runOnceForEachItem",
+        "jsCode": "// Antes do envio automático: se chegou mensagem nova (do lead ou do Hamilton) depois da que gerou a sugestão, não envia.\n// O próximo ciclo do copiloto trata a conversa atualizada.\nconst r = $('Code - Registrar Sugestão').item.json;\nconst resp = $json || {};\nconst novas = Array.isArray(resp.body) ? resp.body : [];\nconst ok = resp.statusCode === 200 && novas.length === 0;\nreturn { json: Object.assign({}, r, { ok, novas: novas.length }) };\n"
+      }
+    },
+    {
+      "id": "88637afb-2ca3-47dc-b738-137399779760",
+      "name": "IF - Ainda Pode Enviar?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        2912,
+        240
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose"
+          },
+          "conditions": [
+            {
+              "leftValue": "={{ $json.ok }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        }
+      }
+    },
+    {
+      "id": "9abb08d1-ae79-4ba8-9b37-897fe1230773",
+      "name": "WF02b - Enviar Automático",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        3136,
+        240
+      ],
+      "parameters": {
+        "method": "POST",
+        "url": "https://webhook.hamiltonviana.com.br/webhook/wf02-copiloto",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ lead: $json.lead_id, t: $json.token, texto: $json.texto }) }}",
+        "options": {
+          "timeout": 60000,
+          "response": {
+            "response": {
+              "fullResponse": true,
+              "neverError": true,
+              "responseFormat": "text"
+            }
+          }
+        }
+      }
+    },
+    {
+      "id": "d8f036c2-d3ed-4aa2-b3ff-ab081b847ebc",
+      "name": "Code - Aviso Envio Automático",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        3360,
+        240
+      ],
+      "parameters": {
+        "mode": "runOnceForEachItem",
+        "jsCode": "// Monta o aviso ao Hamilton depois do envio automático (ou da falha).\nconst NL = String.fromCharCode(10);\nconst r = $('Code - Confirmar Envio Automático').item.json;\nconst resp = $json || {};\nconst enviado = resp.statusCode === 200 && String(resp.body || '').includes('Mensagem enviada');\nlet aviso;\nif (enviado) {\n  aviso = '🤖 Automático enviou para ' + r.empresa + ' (' + r.rotulo + ')' + NL + NL\n    + 'Lead disse: \"' + r.ultima_do_lead + '\"' + NL + NL\n    + 'Enviado:' + NL + NL + r.texto + NL + NL\n    + 'Para pausar o automático deste lead, me peça ou marque wf02.auto_pausado = true no CRM.';\n} else {\n  aviso = '⚠️ Automático: não consegui enviar para ' + r.empresa + '. Envie pelo link:' + NL + r.link + NL + NL + 'Texto:' + NL + r.texto;\n}\nreturn { json: { aviso } };\n"
+      }
+    },
+    {
+      "id": "2b0ca68a-e0ff-43d5-884f-d526422c6ddf",
+      "name": "WAHA - Avisar Envio Automático",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        3584,
+        240
+      ],
+      "parameters": {
+        "method": "POST",
+        "url": "http://waha:3000/api/sendText",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendHeaders": true,
+        "specifyHeaders": "json",
+        "jsonHeaders": "{\"Content-Type\": \"application/json\"}",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ session: \"<WAHA_SESSION>\", chatId: \"<TELEFONE_HAMILTON>@c.us\", text: $json.aviso }) }}",
+        "options": {}
+      },
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "278bJV2LnxY8OmdN",
+          "name": "WAHA CRM OAMG - API Key"
+        }
+      }
+    },
+    {
+      "id": "f7ffd2ec-7541-4ee4-aeff-a1a9b65b9642",
+      "name": "Buscar Respostas em Contato Enviado",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        336,
+        -208
+      ],
+      "parameters": {
+        "url": "https://<SUPABASE_PROJECT_REF>.supabase.co/rest/v1/crm_leads",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendQuery": true,
+        "specifyQuery": "json",
+        "jsonQuery": "={{ JSON.stringify({ organization_id: 'eq.<ORGANIZATION_ID>', stage_id: 'eq.7fa87712-ec7f-4596-b5e9-56e0933f109a', status: 'eq.open', 'contacts.last_activity_at': 'gt.' + new Date(Date.now() - 12 * 3600 * 1000).toISOString(), select: 'id,contact_id,stage_id,custom_fields,source_metadata,contacts!inner(name,phone_number,last_activity_at)', limit: '200' }) }}",
+        "sendHeaders": true,
+        "specifyHeaders": "json",
+        "jsonHeaders": "{\"apikey\": \"<SUPABASE_ANON_KEY>\"}",
+        "options": {}
+      },
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "hLo1AcqYC7KJlPzN",
+          "name": "Supabase CRM OAMG - Service Role (Authorization)"
+        }
+      },
+      "alwaysOutputData": true,
+      "executeOnce": true
     }
   ],
   "connections": {
@@ -283,17 +511,6 @@
         [
           {
             "node": "Buscar Leads em Conversa",
-            "type": "main",
-            "index": 0
-          }
-        ]
-      ]
-    },
-    "Buscar Leads em Conversa": {
-      "main": [
-        [
-          {
-            "node": "Code - Normalizar Leads",
             "type": "main",
             "index": 0
           }
@@ -373,6 +590,11 @@
             "node": "IF - Avisar Hamilton?",
             "type": "main",
             "index": 0
+          },
+          {
+            "node": "IF - Enviar Automático?",
+            "type": "main",
+            "index": 0
           }
         ]
       ]
@@ -387,14 +609,116 @@
           }
         ]
       ]
+    },
+    "IF - Enviar Automático?": {
+      "main": [
+        [
+          {
+            "node": "Esperar 1 a 3 min",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Esperar 1 a 3 min": {
+      "main": [
+        [
+          {
+            "node": "Checar Mensagens Novas",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Checar Mensagens Novas": {
+      "main": [
+        [
+          {
+            "node": "Code - Confirmar Envio Automático",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Code - Confirmar Envio Automático": {
+      "main": [
+        [
+          {
+            "node": "IF - Ainda Pode Enviar?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "IF - Ainda Pode Enviar?": {
+      "main": [
+        [
+          {
+            "node": "WF02b - Enviar Automático",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "WF02b - Enviar Automático": {
+      "main": [
+        [
+          {
+            "node": "Code - Aviso Envio Automático",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Code - Aviso Envio Automático": {
+      "main": [
+        [
+          {
+            "node": "WAHA - Avisar Envio Automático",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Buscar Leads em Conversa": {
+      "main": [
+        [
+          {
+            "node": "Buscar Respostas em Contato Enviado",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Buscar Respostas em Contato Enviado": {
+      "main": [
+        [
+          {
+            "node": "Code - Normalizar Leads",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
     }
   },
   "settings": {
-    "executionOrder": "v1"
+    "executionOrder": "v1",
+    "availableInMCP": true,
+    "timezone": "America/Sao_Paulo",
+    "saveDataErrorExecution": "all",
+    "saveDataSuccessExecution": "all"
   },
   "meta": {
-    "exportado_em": "2026-11-11",
-    "n8n_workflow_id": "XuflkKGTjX3r1uuG",
-    "versao_ativa": "b35d203e-ce0a-42dc-9135-67486f2335ff"
+    "exportado_em": "2026-12-14",
+    "ativo": true
   }
 }

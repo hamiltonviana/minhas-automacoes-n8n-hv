@@ -4,7 +4,7 @@
     {
       "id": "c43ff1f8-e51e-408c-86b4-94fcfd403625",
       "name": "Form Trigger",
-      "webhookId": "935c15d5-80e9-4b52-af02-b5aa72ded872",
+      "webhookId": "<PATH_FORMULARIO_WF00>",
       "type": "n8n-nodes-base.formTrigger",
       "typeVersion": 2,
       "position": [
@@ -12,7 +12,7 @@
         768
       ],
       "parameters": {
-        "path": "935c15d5-80e9-4b52-af02-b5aa72ded872",
+        "path": "<PATH_FORMULARIO_WF00>",
         "formTitle": "Buscar Leads no Google Maps",
         "formDescription": "Informe nicho e cidade para buscar leads e salvar no CRM.",
         "formFields": {
@@ -571,7 +571,7 @@
         "url": "https://<SUPABASE_PROJECT_REF_NICHOS>.supabase.co/rest/v1/nichos?on_conflict=nome",
         "sendHeaders": true,
         "specifyHeaders": "json",
-        "jsonHeaders": "{\"apikey\": \"<SUPABASE_ANON_KEY>\", \"Authorization\": \"Bearer <SUPABASE_ANON_KEY>\", \"Content-Type\": \"application/json\", \"Prefer\": \"resolution=merge-duplicates,return=minimal\"}",
+        "jsonHeaders": "{\"apikey\": \"<SUPABASE_ANON_KEY_NICHOS>\", \"Authorization\": \"Bearer <SUPABASE_ANON_KEY_NICHOS>\", \"Content-Type\": \"application/json\", \"Prefer\": \"resolution=merge-duplicates,return=minimal\"}",
         "sendBody": true,
         "specifyBody": "json",
         "jsonBody": "={\"nome\": \"{{ $json.nicho_padrao }}\"}",
@@ -965,11 +965,11 @@
   "settings": {
     "executionOrder": "v1",
     "callerPolicy": "workflowsFromSameOwner",
+    "availableInMCP": true,
     "binaryMode": "separate"
   },
   "meta": {
-    "exportado_em": "2026-11-11",
-    "n8n_workflow_id": "8VDPo3rv6VZOFkuf",
-    "versao_ativa": "51b4e618-7f71-4ec6-8d4d-96eebca9530e"
+    "exportado_em": "2026-12-14",
+    "ativo": true
   }
 }

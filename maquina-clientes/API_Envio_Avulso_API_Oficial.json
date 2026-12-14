@@ -1,0 +1,146 @@
+{
+  "name": "Máquina_Clientes_Envio_Avulso_API_Oficial_by_Claude_code_v1",
+  "nodes": [
+    {
+      "id": "56ffd4b3-6b16-4166-9a9a-6fb9f636a1ba",
+      "name": "Entrada Avulsa",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [
+        0,
+        0
+      ],
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "<PATH_WEBHOOK_ENVIO_AVULSO>",
+        "responseMode": "onReceived",
+        "options": {}
+      },
+      "webhookId": "1b98f07b-cc71-4e10-92b2-9c3452b83c64"
+    },
+    {
+      "id": "f48f44b0-4dea-4411-aa51-2ee24196d66c",
+      "name": "Montar Envios",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        224,
+        0
+      ],
+      "parameters": {
+        "jsCode": "const b = $input.first().json.body || {};\nif (!b.to || !b.contact_id || !b.conversation_id || !Array.isArray(b.mensagens) || !b.mensagens.length) throw new Error('faltam to, contact_id, conversation_id ou mensagens');\nreturn b.mensagens.map((m, i) => {\n  let payload;\n  if (m.type === 'template') payload = { messaging_product: 'whatsapp', recipient_type: 'individual', to: String(b.to), type: 'template', template: { name: m.name, language: { code: m.lang || 'pt_BR' }, components: m.components || [] } };\n  else payload = { messaging_product: 'whatsapp', recipient_type: 'individual', to: String(b.to), type: 'text', text: { preview_url: true, body: m.texto } };\n  return { json: { ordem: i, payload, texto_crm: m.texto_crm || m.texto || ('[template ' + m.name + ']'), template_name: m.type === 'template' ? m.name : null, contact_id: b.contact_id, conv: b.conversation_id, origem: b.origem || 'envio_avulso' } };\n});"
+      }
+    },
+    {
+      "id": "545fceaf-df61-4e68-81d2-b91aea34515c",
+      "name": "Meta - Enviar",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        448,
+        0
+      ],
+      "parameters": {
+        "method": "POST",
+        "url": "https://graph.facebook.com/v21.0/<META_PHONE_NUMBER_ID>/messages",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendHeaders": true,
+        "specifyHeaders": "json",
+        "jsonHeaders": "{\"Content-Type\": \"application/json\"}",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify($json.payload) }}",
+        "options": {
+          "batching": {
+            "batch": {
+              "batchSize": 1,
+              "batchInterval": 7000
+            }
+          }
+        }
+      },
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "NN3Cu3Y9ebr2lqqN",
+          "name": "Meta WhatsApp Cloud API - OAMG (Bearer)"
+        }
+      },
+      "alwaysOutputData": true,
+      "onError": "continueRegularOutput"
+    },
+    {
+      "id": "daf77126-f181-451c-aa0c-4b4685421774",
+      "name": "CRM - Registrar Envio",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        672,
+        0
+      ],
+      "parameters": {
+        "method": "POST",
+        "url": "https://<SUPABASE_PROJECT_REF>.supabase.co/rest/v1/messages",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendHeaders": true,
+        "specifyHeaders": "json",
+        "jsonHeaders": "{\"apikey\": \"<SUPABASE_ANON_KEY>\", \"Content-Type\": \"application/json\", \"Prefer\": \"return=representation\"}",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ (() => { const s = $('Montar Envios').item.json; const ok = !!($json.messages && $json.messages[0] && $json.messages[0].id); return JSON.stringify({ organization_id: '<ORGANIZATION_ID>', conversation_id: s.conv, channel_session_id: '<CRM_CANAL_ID>', contact_id: s.contact_id, type: 'text', direction: 'outbound', status: ok ? 'sent' : 'failed', body: s.texto_crm, template_name: s.template_name, external_id: ok ? String($json.messages[0].id) : null, sent_via: 'automation', sent_at: new Date().toISOString(), error_message: ok ? null : JSON.stringify($json.error || $json).substring(0, 300), metadata: { origem: s.origem } }); })() }}",
+        "options": {}
+      },
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "hLo1AcqYC7KJlPzN",
+          "name": "Supabase CRM OAMG - Service Role (Authorization)"
+        }
+      },
+      "onError": "continueRegularOutput"
+    }
+  ],
+  "connections": {
+    "Entrada Avulsa": {
+      "main": [
+        [
+          {
+            "node": "Montar Envios",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Montar Envios": {
+      "main": [
+        [
+          {
+            "node": "Meta - Enviar",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Meta - Enviar": {
+      "main": [
+        [
+          {
+            "node": "CRM - Registrar Envio",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1",
+    "availableInMCP": true
+  },
+  "meta": {
+    "exportado_em": "2026-12-14",
+    "ativo": false
+  }
+}

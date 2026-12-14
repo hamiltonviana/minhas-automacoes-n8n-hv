@@ -1,0 +1,74 @@
+{
+  "name": "Máquina_Clientes_Templates_API_Oficial_by_Claude_code_v1",
+  "nodes": [
+    {
+      "id": "5ba3506b-5f64-4b18-b71f-35be88dbf9db",
+      "name": "Entrada Template",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [
+        0,
+        0
+      ],
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "<PATH_WEBHOOK_TEMPLATES>",
+        "responseMode": "onReceived",
+        "options": {}
+      },
+      "webhookId": "f82a60a4-88cb-42c1-83d1-dbc85f9e89c4"
+    },
+    {
+      "id": "8457384f-d40f-4592-a625-39480e209709",
+      "name": "Meta - Templates",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        224,
+        0
+      ],
+      "parameters": {
+        "method": "={{ $json.body.acao === 'criar' ? 'POST' : 'GET' }}",
+        "url": "={{ 'https://graph.facebook.com/v21.0/<META_WABA_ID>/message_templates' + ($json.body.acao === 'criar' ? '' : '?fields=name,status,category,rejected_reason,quality_score&name=' + encodeURIComponent($json.body.nome || '')) }}",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendHeaders": true,
+        "specifyHeaders": "json",
+        "jsonHeaders": "{\"Content-Type\": \"application/json\"}",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify($json.body.template || {}) }}",
+        "options": {}
+      },
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "NN3Cu3Y9ebr2lqqN",
+          "name": "Meta WhatsApp Cloud API - OAMG (Bearer)"
+        }
+      },
+      "alwaysOutputData": true,
+      "onError": "continueRegularOutput"
+    }
+  ],
+  "connections": {
+    "Entrada Template": {
+      "main": [
+        [
+          {
+            "node": "Meta - Templates",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1",
+    "availableInMCP": true
+  },
+  "meta": {
+    "exportado_em": "2026-12-14",
+    "ativo": false
+  }
+}

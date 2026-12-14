@@ -1,0 +1,1357 @@
+{
+  "name": "Máquina_Clientes_WF01b-API_Respostas_API_Oficial_Meta_by_Claude_code_v1",
+  "nodes": [
+    {
+      "id": "b-nota",
+      "name": "NOTA - WF01b-API",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        -1100,
+        -200
+      ],
+      "parameters": {
+        "width": 820,
+        "height": 280,
+        "content": "## WF01b-API — webhook da Meta (+55 11 92730-3568)\nA Meta manda TUDO pra cá. O n8n repassa o corpo original (com a assinatura) pro CRM e trata o que o CRM não trata:\n- **Clique 'Pode mandar'**: 3 mensagens (dicas da ficha do Google + convite de 20 min com a agenda) → lead em 'Em Qualificação'.\n- **Clique 'Não, obrigado'**: agradece → lead Descartado (sem_interesse).\n- **Resposta digitada** de lead da API: avisa o Hamilton (resposta é manual, pelo Inbox).\n- **Falha de entrega** (131026): lead Descartado (sem_whatsapp).\nO CRM não grava o tipo 'button' (constraint), por isso o clique é registrado aqui como texto '🔘 …'."
+      }
+    },
+    {
+      "id": "b-get",
+      "name": "Meta Webhook GET",
+      "webhookId": "b7d1e0a2-meta-get-oamg",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [
+        -1100,
+        160
+      ],
+      "parameters": {
+        "httpMethod": "GET",
+        "path": "<PATH_WEBHOOK_META>",
+        "responseMode": "responseNode",
+        "options": {}
+      }
+    },
+    {
+      "id": "b-if-tok",
+      "name": "IF - Token Confere?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2,
+      "position": [
+        -880,
+        160
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose",
+            "version": 1
+          },
+          "conditions": [
+            {
+              "id": "b-tok",
+              "leftValue": "={{ $json.query['hub.mode'] === 'subscribe' && $json.query['hub.verify_token'] === '<META_WEBHOOK_VERIFY_TOKEN>' }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "b-resp-ok",
+      "name": "Responder Challenge",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [
+        -660,
+        80
+      ],
+      "parameters": {
+        "respondWith": "text",
+        "responseBody": "={{ $json.query['hub.challenge'] }}",
+        "options": {}
+      }
+    },
+    {
+      "id": "b-resp-no",
+      "name": "Responder 403",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [
+        -660,
+        240
+      ],
+      "parameters": {
+        "respondWith": "text",
+        "responseBody": "forbidden",
+        "options": {
+          "responseCode": 403
+        }
+      }
+    },
+    {
+      "id": "b-post",
+      "name": "Meta Webhook POST",
+      "webhookId": "b7d1e0a2-meta-post-oamg",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [
+        -1100,
+        520
+      ],
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "<PATH_WEBHOOK_META>",
+        "responseMode": "onReceived",
+        "options": {
+          "rawBody": true
+        }
+      }
+    },
+    {
+      "id": "b-fwd",
+      "name": "Repassar ao CRM",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "alwaysOutputData": true,
+      "onError": "continueRegularOutput",
+      "position": [
+        -880,
+        400
+      ],
+      "parameters": {
+        "method": "POST",
+        "url": "https://crm.hamiltonviana.com.br/api/v1/webhooks/meta/<CRM_WEBHOOK_META_ID>",
+        "sendHeaders": true,
+        "specifyHeaders": "json",
+        "jsonHeaders": "={{ JSON.stringify({ 'Content-Type': 'application/json', 'X-Hub-Signature-256': $json.headers['x-hub-signature-256'] || '' }) }}",
+        "sendBody": true,
+        "contentType": "binaryData",
+        "inputDataFieldName": "data",
+        "options": {}
+      }
+    },
+    {
+      "id": "b-extr",
+      "name": "Extrair Eventos",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        -880,
+        620
+      ],
+      "parameters": {
+        "jsCode": "const body = $input.first().json.body || {};\nconst out = [];\nif (body.object !== 'whatsapp_business_account') return [];\n// Sim escrito (\"pode sim\", \"pode mandar\", \"manda\", \"quero\"...) vale como o clique em \"Pode mandar\".\nfunction simEscrito(txt){\n  let t = String(txt||'').toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g,'');\n  if (t.length > 120) return false;\n  if (/\\bn(ao|um|em)\\b|\\bnada\\b|\\bobrigad[oa],? (mas|nao)|sem interesse|\\bpare\\b|\\bsair\\b/.test(t)) return false;\n  t = t.replace(/[^a-z\\s]/g,' ').replace(/\\s+/g,' ').trim();\n  t = t.replace(/\\b(o+i+e?|ola+|opa|bom dia|boa tarde|boa noite|tudo bem|tudo bom|tudo certo|e voce|e vc|blz|beleza|dr[a]?|doutor[a]?)\\b/g,' ').replace(/\\s+/g,' ').trim();\n  const nucleo = /^((ok|claro|sim|com certeza|beleza)\\s)*(pode( sim| mandar| enviar| ser| me mandar| me enviar)?|manda( sim| ai)?|envia( sim| ai)?|quero( sim| ver| saber)?|sim|claro|com certeza|ok)(\\s(sim|mandar|enviar|ai|por favor|pfv|pf|obrigad[oa]|fico no aguardo|aguardo|claro|com certeza))*$/;\n  return nucleo.test(t);\n}\nfor (const e of body.entry || []) for (const ch of e.changes || []) {\n  if (ch.field !== 'messages') continue;\n  const v = ch.value || {};\n  if (v.metadata && v.metadata.phone_number_id && String(v.metadata.phone_number_id) !== '<META_PHONE_NUMBER_ID>') continue;\n  const nomes = {};\n  for (const c of v.contacts || []) nomes[c.wa_id] = (c.profile && c.profile.name) || '';\n  for (const m of v.messages || []) {\n    const base = { from: m.from, wamid: m.id, context_id: (m.context && m.context.id) || '', nome_perfil: nomes[m.from] || '', ts: m.timestamp };\n    if (m.type === 'button') out.push({ json: Object.assign({}, base, { kind: 'botao', texto: (m.button && m.button.text) || '', payload: (m.button && m.button.payload) || '' }) });\n    else if (m.type === 'interactive' && m.interactive && m.interactive.button_reply) out.push({ json: Object.assign({}, base, { kind: 'botao', texto: m.interactive.button_reply.title || '', payload: m.interactive.button_reply.id || '' }) });\n    else if (m.type === 'text') {\n      const texto = (m.text && m.text.body) || '';\n      if (simEscrito(texto)) out.push({ json: Object.assign({}, base, { kind: 'botao', escrito: true, texto, payload: 'texto_sim' }) });\n      else out.push({ json: Object.assign({}, base, { kind: 'texto', texto }) });\n    }\n  }\n  for (const s of v.statuses || []) {\n    if (s.status === 'failed') {\n      const er = (s.errors || [])[0] || {};\n      out.push({ json: { kind: 'falha', wamid: s.id, context_id: s.id, from: s.recipient_id, erro_codigo: er.code || null, erro_titulo: er.title || '' } });\n    }\n  }\n}\nreturn out;"
+      }
+    },
+    {
+      "id": "b-if-bot",
+      "name": "IF - É Clique?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2,
+      "position": [
+        -660,
+        620
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose",
+            "version": 1
+          },
+          "conditions": [
+            {
+              "id": "b-bot",
+              "leftValue": "={{ $json.kind }}",
+              "rightValue": "botao",
+              "operator": {
+                "type": "string",
+                "operation": "equals"
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "b-buscar",
+      "name": "Buscar Lead pelo Envio",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "alwaysOutputData": true,
+      "position": [
+        -440,
+        520
+      ],
+      "parameters": {
+        "url": "https://<SUPABASE_PROJECT_REF>.supabase.co/rest/v1/crm_leads",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendQuery": true,
+        "specifyQuery": "json",
+        "jsonQuery": "={{ JSON.stringify($json.escrito ? { 'contacts.phone_number': 'eq.+' + $json.from, 'custom_fields->wf01->>canal': 'eq.api_oficial', select: 'id,contact_id,stage_id,custom_fields,contacts!inner(name,phone_number,source_metadata)', limit: '1' } : { 'custom_fields->wf01->>mensagem1_id': 'eq.' + ($json.context_id || 'sem-contexto'), select: 'id,contact_id,stage_id,custom_fields,contacts!inner(name,phone_number,source_metadata)', limit: '1' }) }}",
+        "sendHeaders": true,
+        "specifyHeaders": "json",
+        "jsonHeaders": "{\"apikey\": \"<SUPABASE_ANON_KEY>\"}",
+        "options": {}
+      },
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "hLo1AcqYC7KJlPzN",
+          "name": "Supabase CRM OAMG - Service Role (Authorization)"
+        }
+      }
+    },
+    {
+      "id": "b-decidir",
+      "name": "Decidir Resposta",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        -220,
+        520
+      ],
+      "parameters": {
+        "mode": "runOnceForEachItem",
+        "jsCode": "const ev = $('Extrair Eventos').item.json;\nconst lead = $json || {};\nconst AGENDA = 'https://calendar.app.google/UvgGV3mg2vTVWADCA';\nconst NL = String.fromCharCode(10);\nconst esc = !!ev.escrito;\nconst ign = (motivo, extra) => ({ json: Object.assign({ acao: 'ignorar', motivo, ev, from: ev.from, escrito: esc }, extra || {}) });\nif (!lead.id) return ign('lead_nao_encontrado');\nconst cf = lead.custom_fields || {};\nconst w = cf.wf01 || {};\nif (w.resposta_botao) return ign('ja_processado', { lead_id: lead.id });\n// Sim escrito só vale enquanto o lead ainda espera a resposta da 1ª mensagem.\nif (esc && ['mensagem1_whatsapp_enviado', 'respondeu_texto'].indexOf(w.status) < 0) return ign('escrito_fora_da_etapa', { lead_id: lead.id });\nconst t = String(ev.texto || '').toLowerCase();\nconst nao = !esc && /n[aã]o/.test(t);\nconst pode = esc || (!nao && /pode|manda/.test(t));\nif (!pode && !nao) return ign('botao_desconhecido', { lead_id: lead.id });\nconst meta = (lead.contacts && lead.contacts.source_metadata) || {};\nconst nicho = String(meta.nicho || '').trim().toLowerCase() || 'esse tipo de serviço';\nconst notaBaixa = String(w.variante_mensagem || '').indexOf('nota_baixa') >= 0;\nlet mensagens;\nif (pode) {\n  const dicas = notaBaixa\n    ? ['1. *Responder as avaliações negativas* com calma e mostrando a solução. Quem pesquisa lê a resposta tanto quanto a reclamação.', '2. *Pedir avaliação pros clientes satisfeitos.* A nota só sobe com volume de avaliação boa.', '3. *Ver se as reclamações se repetem* no mesmo ponto (atendimento, prazo, preço) e resolver na raiz.']\n    : ['1. *Pedir avaliação na hora certa:* logo depois que o cliente sai satisfeito, manda o link de avaliação pelo WhatsApp. O Google dá esse link pronto na ficha de vocês.', '2. *Responder todas as avaliações*, até as antigas. Quem pesquisa vê que tem gente cuidando do outro lado.', '3. *Fotos recentes e horário certo.* Ficha parada, com foto antiga, passa a impressão de empresa fechada.'];\n  const m1 = (esc ? 'Que bom! ' : 'Fechado! ') + 'Vou direto ao ponto, são 3 coisas:' + NL + NL + dicas.join(NL + NL);\n  const m2 = 'Quem procura ' + nicho + ' no Google costuma comparar 2 ou 3 fichas antes de chamar. ' + (notaBaixa ? 'Com a nota mais baixa' : 'Com poucas avaliações') + ', vocês perdem essa comparação mesmo fazendo um bom trabalho.';\n  const m3 = 'Se quiser, eu olho a ficha de vocês com calma numa conversa de 20 minutos, sem custo, e te mostro o que mexer primeiro. Escolhe um horário aqui: ' + AGENDA + NL + NL + 'Se preferir, pode me perguntar por aqui mesmo 🙂';\n  mensagens = [m1, m2, m3];\n} else {\n  mensagens = ['Tranquilo, obrigado por responder! Se um dia quiser olhar isso, é só chamar aqui. Bom trabalho pra vocês!'];\n}\nreturn { json: { acao: pode ? 'pode_mandar' : 'nao_obrigado', ev, escrito: esc, from: ev.from, lead_id: lead.id, contact_id: lead.contact_id, negocio: (lead.contacts && lead.contacts.name) || '', _custom_fields_raw: cf, mensagens } };"
+      }
+    },
+    {
+      "id": "b-if-resp",
+      "name": "IF - Responder?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2,
+      "position": [
+        0,
+        520
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose",
+            "version": 1
+          },
+          "conditions": [
+            {
+              "id": "b-resp",
+              "leftValue": "={{ $json.acao }}",
+              "rightValue": "ignorar",
+              "operator": {
+                "type": "string",
+                "operation": "notEquals"
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "b-conv",
+      "name": "CRM - Abrir Conversa",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        220,
+        440
+      ],
+      "parameters": {
+        "method": "POST",
+        "url": "https://<SUPABASE_PROJECT_REF>.supabase.co/rest/v1/rpc/fn_service_begin",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendHeaders": true,
+        "specifyHeaders": "json",
+        "jsonHeaders": "{\"apikey\": \"<SUPABASE_ANON_KEY>\", \"Content-Type\": \"application/json\"}",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ p_org: \"<ORGANIZATION_ID>\", p_contact: $json.contact_id, p_session: \"<CRM_CANAL_ID>\" }) }}",
+        "options": {}
+      },
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "hLo1AcqYC7KJlPzN",
+          "name": "Supabase CRM OAMG - Service Role (Authorization)"
+        }
+      }
+    },
+    {
+      "id": "b-reg-clique",
+      "name": "CRM - Registrar Clique",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "onError": "continueRegularOutput",
+      "position": [
+        440,
+        440
+      ],
+      "parameters": {
+        "method": "POST",
+        "url": "https://<SUPABASE_PROJECT_REF>.supabase.co/rest/v1/messages",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendHeaders": true,
+        "specifyHeaders": "json",
+        "jsonHeaders": "{\"apikey\": \"<SUPABASE_ANON_KEY>\", \"Content-Type\": \"application/json\", \"Prefer\": \"return=representation\"}",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ (() => { const d = $('Decidir Resposta').item.json; return JSON.stringify({ organization_id: \"<ORGANIZATION_ID>\", conversation_id: $('CRM - Abrir Conversa').item.json.conversation_id, channel_session_id: \"<CRM_CANAL_ID>\", contact_id: d.contact_id, type: \"text\", direction: \"inbound\", status: \"delivered\", body: '🔘 ' + d.ev.texto, external_id: d.ev.wamid, sent_at: new Date(Number(d.ev.ts || 0) * 1000 || Date.now()).toISOString(), metadata: { origem: 'wf01b_api', tipo_meta: 'button', payload: d.ev.payload, context_id: d.ev.context_id } }); })() }}",
+        "options": {}
+      },
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "hLo1AcqYC7KJlPzN",
+          "name": "Supabase CRM OAMG - Service Role (Authorization)"
+        }
+      }
+    },
+    {
+      "id": "b-separar",
+      "name": "Separar Mensagens",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        660,
+        440
+      ],
+      "parameters": {
+        "jsCode": "const d = $('Decidir Resposta').first().json;\nconst conv = $('CRM - Abrir Conversa').first().json.conversation_id;\nreturn d.mensagens.map((t, i) => ({ json: { texto: t, ordem: i, to: d.ev.from, conv, contact_id: d.contact_id } }));"
+      }
+    },
+    {
+      "id": "b-enviar",
+      "name": "Meta - Enviar Texto",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "alwaysOutputData": true,
+      "onError": "continueRegularOutput",
+      "position": [
+        880,
+        440
+      ],
+      "parameters": {
+        "method": "POST",
+        "url": "https://graph.facebook.com/v21.0/<META_PHONE_NUMBER_ID>/messages",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendHeaders": true,
+        "specifyHeaders": "json",
+        "jsonHeaders": "{\"Content-Type\": \"application/json\"}",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ messaging_product: 'whatsapp', recipient_type: 'individual', to: $json.to, type: 'text', text: { preview_url: true, body: $json.texto } }) }}",
+        "options": {
+          "batching": {
+            "batch": {
+              "batchSize": 1,
+              "batchInterval": 7000
+            }
+          }
+        }
+      },
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "NN3Cu3Y9ebr2lqqN",
+          "name": "Meta WhatsApp Cloud API - OAMG (Bearer)"
+        }
+      }
+    },
+    {
+      "id": "b-reg-resp",
+      "name": "CRM - Registrar Resposta",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "onError": "continueRegularOutput",
+      "position": [
+        1100,
+        440
+      ],
+      "parameters": {
+        "method": "POST",
+        "url": "https://<SUPABASE_PROJECT_REF>.supabase.co/rest/v1/messages",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendHeaders": true,
+        "specifyHeaders": "json",
+        "jsonHeaders": "{\"apikey\": \"<SUPABASE_ANON_KEY>\", \"Content-Type\": \"application/json\", \"Prefer\": \"return=representation\"}",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ (() => { const s = $('Separar Mensagens').item.json; const ok = !!($json.messages && $json.messages[0] && $json.messages[0].id); return JSON.stringify({ organization_id: \"<ORGANIZATION_ID>\", conversation_id: s.conv, channel_session_id: \"<CRM_CANAL_ID>\", contact_id: s.contact_id, type: \"text\", direction: \"outbound\", status: ok ? \"sent\" : \"failed\", body: s.texto, external_id: ok ? String($json.messages[0].id) : null, sent_via: \"automation\", sent_at: new Date().toISOString(), error_message: ok ? null : JSON.stringify($json.error || $json).substring(0, 300), metadata: { origem: 'wf01b_api' } }); })() }}",
+        "options": {}
+      },
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "hLo1AcqYC7KJlPzN",
+          "name": "Supabase CRM OAMG - Service Role (Authorization)"
+        }
+      }
+    },
+    {
+      "id": "b-resumo",
+      "name": "Resumo",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1320,
+        440
+      ],
+      "parameters": {
+        "jsCode": "const itens = $('Meta - Enviar Texto').all();\nconst ok = itens.filter(i => i.json.messages && i.json.messages[0] && i.json.messages[0].id).length;\nreturn [{ json: { enviadas: ok, total: itens.length } }];"
+      }
+    },
+    {
+      "id": "b-atualizar",
+      "name": "Atualizar Lead (CRM)",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        1540,
+        440
+      ],
+      "parameters": {
+        "method": "PATCH",
+        "url": "https://<SUPABASE_PROJECT_REF>.supabase.co/rest/v1/crm_leads",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendQuery": true,
+        "specifyQuery": "json",
+        "jsonQuery": "={{ JSON.stringify({ id: 'eq.' + $('Decidir Resposta').first().json.lead_id }) }}",
+        "sendHeaders": true,
+        "specifyHeaders": "json",
+        "jsonHeaders": "{\"apikey\": \"<SUPABASE_ANON_KEY>\", \"Content-Type\": \"application/json\", \"Prefer\": \"return=representation\"}",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ (() => { const d = $('Decidir Resposta').first().json; const raw = d._custom_fields_raw || {}; const prev = raw.wf01 || {}; const agora = new Date().toISOString(); const pode = d.acao === 'pode_mandar'; const como = d.escrito ? 'escreveu \"' + String(d.ev.texto || '').replace(/\\s+/g, ' ').substring(0, 80) + '\" (sim escrito, tratado como Pode mandar)' : 'clicou \"' + d.ev.texto + '\"'; const wf01 = Object.assign({}, prev, { status: pode ? 'respondeu_pode_mandar' : 'respondeu_nao', etapa: pode ? 'em_qualificacao' : 'descartado', resposta_botao: d.escrito ? 'Pode mandar (escrito)' : d.ev.texto, resposta_em: agora, desfecho: pode ? 'quer_ajustes_ficha' : 'objecao_sem_interesse', observacoes: ((prev.observacoes || '') + '\\n[' + agora + '] WF01b-API: ' + como + '; ' + $json.enviadas + ' mensagem(ns) de resposta enviada(s).').trim() }); const body = { custom_fields: Object.assign({}, raw, { wf01 }) }; if (pode) { body.stage_id = '03dea7bf-9c4d-4f22-98b2-0fd7aa27f9f8'; } else { body.stage_id = '07c2ca91-32b8-47a7-b44e-7f1d3a3ef388'; body.status = 'lost'; body.lost_reason = 'sem_interesse'; body.closed_at = agora; } return JSON.stringify(body); })() }}",
+        "options": {}
+      },
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "hLo1AcqYC7KJlPzN",
+          "name": "Supabase CRM OAMG - Service Role (Authorization)"
+        }
+      }
+    },
+    {
+      "id": "b-marcar",
+      "name": "CRM - Marcar Conversa",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "onError": "continueRegularOutput",
+      "position": [
+        1760,
+        440
+      ],
+      "parameters": {
+        "method": "POST",
+        "url": "https://<SUPABASE_PROJECT_REF>.supabase.co/rest/v1/rpc/fn_mark_conversation_message",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendHeaders": true,
+        "specifyHeaders": "json",
+        "jsonHeaders": "{\"apikey\": \"<SUPABASE_ANON_KEY>\", \"Content-Type\": \"application/json\"}",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ (() => { const d = $('Decidir Resposta').first().json; const ult = d.mensagens[d.mensagens.length - 1]; return JSON.stringify({ p_conv: $('CRM - Abrir Conversa').first().json.conversation_id, p_direction: 'outbound', p_preview: String(ult).substring(0, 140), p_at: new Date().toISOString() }); })() }}",
+        "options": {}
+      },
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "hLo1AcqYC7KJlPzN",
+          "name": "Supabase CRM OAMG - Service Role (Authorization)"
+        }
+      }
+    },
+    {
+      "id": "b-av-clique",
+      "name": "Avisar Hamilton - Clique (WAHA)",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "onError": "continueRegularOutput",
+      "position": [
+        1980,
+        440
+      ],
+      "parameters": {
+        "method": "POST",
+        "url": "http://waha:3000/api/sendText",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendHeaders": true,
+        "specifyHeaders": "json",
+        "jsonHeaders": "{\"Content-Type\": \"application/json\"}",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ (() => { const d = $('Decidir Resposta').first().json; const r = $('Resumo').first().json; const pode = d.acao === 'pode_mandar'; const cab = pode ? (d.escrito ? '🔥 WF01b-API: ' + d.negocio + ' respondeu por escrito \"' + String(d.ev.texto || '').replace(/\\s+/g, ' ').substring(0, 80) + '\" (tratado como Pode mandar)' : '🔥 WF01b-API: ' + d.negocio + ' clicou \"Pode mandar\"') : '🚫 WF01b-API: ' + d.negocio + ' clicou \"Não, obrigado\"'; return JSON.stringify({ session: '<WAHA_SESSION>', chatId: '<TELEFONE_HAMILTON>@c.us', text: cab + ' (+' + d.ev.from + ').\\n\\nRespostas automáticas enviadas: ' + r.enviadas + '/' + r.total + '\\nLead movido para: ' + (pode ? 'Em Qualificação' : 'Descartado (sem interesse)') + (pode ? '\\n\\nSe a pessoa escrever, responde pelo Inbox do CRM.' : '') }); })() }}",
+        "options": {}
+      },
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "278bJV2LnxY8OmdN",
+          "name": "WAHA CRM OAMG - API Key"
+        }
+      }
+    },
+    {
+      "id": "b-if-txt",
+      "name": "IF - É Texto?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2,
+      "position": [
+        -440,
+        760
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose",
+            "version": 1
+          },
+          "conditions": [
+            {
+              "id": "b-txt",
+              "leftValue": "={{ $json.kind }}",
+              "rightValue": "texto",
+              "operator": {
+                "type": "string",
+                "operation": "equals"
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "b-buscar-tel",
+      "name": "Buscar Lead pelo Telefone",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "alwaysOutputData": true,
+      "position": [
+        -220,
+        700
+      ],
+      "parameters": {
+        "url": "https://<SUPABASE_PROJECT_REF>.supabase.co/rest/v1/contacts",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendQuery": true,
+        "specifyQuery": "json",
+        "jsonQuery": "={{ JSON.stringify({ organization_id: 'eq.<ORGANIZATION_ID>', phone_number: 'eq.+' + $json.from, select: 'id,name,crm_leads(id,custom_fields,stage_id)', limit: '1' }) }}",
+        "sendHeaders": true,
+        "specifyHeaders": "json",
+        "jsonHeaders": "{\"apikey\": \"<SUPABASE_ANON_KEY>\"}",
+        "options": {}
+      },
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "hLo1AcqYC7KJlPzN",
+          "name": "Supabase CRM OAMG - Service Role (Authorization)"
+        }
+      }
+    },
+    {
+      "id": "b-txt-dec",
+      "name": "Lead da API?",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        0,
+        700
+      ],
+      "parameters": {
+        "mode": "runOnceForEachItem",
+        "jsCode": "const ev = $('Extrair Eventos').item.json;\nconst c = $json || {};\nconst leads = Array.isArray(c.crm_leads) ? c.crm_leads : [];\nconst lead = leads.find(l => l.custom_fields && l.custom_fields.wf01 && l.custom_fields.wf01.canal === 'api_oficial');\nif (!lead) return { json: { ok: false, ev } };\nreturn { json: { ok: true, ev, lead_id: lead.id, negocio: c.name || '', _custom_fields_raw: lead.custom_fields } };"
+      }
+    },
+    {
+      "id": "b-if-txt-ok",
+      "name": "IF - Lead da API?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2,
+      "position": [
+        220,
+        700
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose",
+            "version": 1
+          },
+          "conditions": [
+            {
+              "id": "b-txt-ok",
+              "leftValue": "={{ $json.ok }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "b-marcar-txt",
+      "name": "Marcar Respondeu (CRM)",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "onError": "continueRegularOutput",
+      "position": [
+        440,
+        640
+      ],
+      "parameters": {
+        "method": "PATCH",
+        "url": "https://<SUPABASE_PROJECT_REF>.supabase.co/rest/v1/crm_leads",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendQuery": true,
+        "specifyQuery": "json",
+        "jsonQuery": "={{ JSON.stringify({ id: 'eq.' + $json.lead_id }) }}",
+        "sendHeaders": true,
+        "specifyHeaders": "json",
+        "jsonHeaders": "{\"apikey\": \"<SUPABASE_ANON_KEY>\", \"Content-Type\": \"application/json\", \"Prefer\": \"return=representation\"}",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ (() => { const raw = $json._custom_fields_raw || {}; const prev = raw.wf01 || {}; const agora = new Date().toISOString(); const novo = Object.assign({}, prev, { ultima_resposta_texto: String($json.ev.texto || '').substring(0, 500), ultima_resposta_em: agora }); if (prev.status === 'mensagem1_whatsapp_enviado') { novo.status = 'respondeu_texto'; novo.etapa = 'aguardando_hamilton'; } return JSON.stringify({ custom_fields: Object.assign({}, raw, { wf01: novo }) }); })() }}",
+        "options": {}
+      },
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "hLo1AcqYC7KJlPzN",
+          "name": "Supabase CRM OAMG - Service Role (Authorization)"
+        }
+      }
+    },
+    {
+      "id": "b-av-txt",
+      "name": "Avisar Hamilton - Texto (WAHA)",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "onError": "continueRegularOutput",
+      "position": [
+        660,
+        640
+      ],
+      "parameters": {
+        "method": "POST",
+        "url": "http://waha:3000/api/sendText",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendHeaders": true,
+        "specifyHeaders": "json",
+        "jsonHeaders": "{\"Content-Type\": \"application/json\"}",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ (() => { const d = $('Lead da API?').item.json; return JSON.stringify({ session: '<WAHA_SESSION>', chatId: '<TELEFONE_HAMILTON>@c.us', text: '💬 WF01b-API: ' + d.negocio + ' (+' + d.ev.from + ') escreveu:\\n\\n\"' + String(d.ev.texto || '').substring(0, 600) + '\"\\n\\nResponde pelo Inbox do CRM (canal API oficial).' }); })() }}",
+        "options": {}
+      },
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "278bJV2LnxY8OmdN",
+          "name": "WAHA CRM OAMG - API Key"
+        }
+      }
+    },
+    {
+      "id": "b-if-falha",
+      "name": "IF - É Falha?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2,
+      "position": [
+        -220,
+        900
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose",
+            "version": 1
+          },
+          "conditions": [
+            {
+              "id": "b-falha",
+              "leftValue": "={{ $json.kind }}",
+              "rightValue": "falha",
+              "operator": {
+                "type": "string",
+                "operation": "equals"
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "b-buscar-falha",
+      "name": "Buscar Lead pela Falha",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "alwaysOutputData": true,
+      "position": [
+        0,
+        880
+      ],
+      "parameters": {
+        "url": "https://<SUPABASE_PROJECT_REF>.supabase.co/rest/v1/crm_leads",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendQuery": true,
+        "specifyQuery": "json",
+        "jsonQuery": "={{ JSON.stringify({ 'custom_fields->wf01->>mensagem1_id': 'eq.' + $json.wamid, select: 'id,custom_fields,contacts!inner(name)', limit: '1' }) }}",
+        "sendHeaders": true,
+        "specifyHeaders": "json",
+        "jsonHeaders": "{\"apikey\": \"<SUPABASE_ANON_KEY>\"}",
+        "options": {}
+      },
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "hLo1AcqYC7KJlPzN",
+          "name": "Supabase CRM OAMG - Service Role (Authorization)"
+        }
+      }
+    },
+    {
+      "id": "b-falha-dec",
+      "name": "Montar Falha",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        220,
+        880
+      ],
+      "parameters": {
+        "mode": "runOnceForEachItem",
+        "jsCode": "const ev = $('Extrair Eventos').item.json;\nconst l = $json || {};\nif (!l.id) return { json: { ok: false, ev } };\nconst raw = l.custom_fields || {};\nconst prev = raw.wf01 || {};\nconst agora = new Date().toISOString();\nconst semWhats = Number(ev.erro_codigo) === 131026;\nconst wf01 = Object.assign({}, prev, { status: semWhats ? 'sem_whatsapp' : 'falha_entrega_api', etapa: semWhats ? 'descartado' : 'falha_entrega', bloqueado: true, observacoes: ((prev.observacoes || '') + '\\n[' + agora + '] WF01b-API: Meta avisou falha na entrega (' + ev.erro_codigo + ' ' + ev.erro_titulo + ').').trim() });\nconst body = { custom_fields: Object.assign({}, raw, { wf01 }) };\nif (semWhats) { body.stage_id = '07c2ca91-32b8-47a7-b44e-7f1d3a3ef388'; body.status = 'lost'; body.lost_reason = 'sem_whatsapp'; body.closed_at = agora; }\nreturn { json: { ok: true, ev, lead_id: l.id, negocio: (l.contacts && l.contacts.name) || '', sem_whatsapp: semWhats, body } };"
+      }
+    },
+    {
+      "id": "b-if-falha-ok",
+      "name": "IF - Lead da Falha?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2,
+      "position": [
+        440,
+        880
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose",
+            "version": 1
+          },
+          "conditions": [
+            {
+              "id": "b-falha-ok",
+              "leftValue": "={{ $json.ok }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "b-marcar-falha",
+      "name": "Marcar Falha (CRM)",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "onError": "continueRegularOutput",
+      "position": [
+        660,
+        880
+      ],
+      "parameters": {
+        "method": "PATCH",
+        "url": "https://<SUPABASE_PROJECT_REF>.supabase.co/rest/v1/crm_leads",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendQuery": true,
+        "specifyQuery": "json",
+        "jsonQuery": "={{ JSON.stringify({ id: 'eq.' + $json.lead_id }) }}",
+        "sendHeaders": true,
+        "specifyHeaders": "json",
+        "jsonHeaders": "{\"apikey\": \"<SUPABASE_ANON_KEY>\", \"Content-Type\": \"application/json\", \"Prefer\": \"return=representation\"}",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify($json.body) }}",
+        "options": {}
+      },
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "hLo1AcqYC7KJlPzN",
+          "name": "Supabase CRM OAMG - Service Role (Authorization)"
+        }
+      }
+    },
+    {
+      "id": "b-av-falha",
+      "name": "Avisar Hamilton - Falha (WAHA)",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "onError": "continueRegularOutput",
+      "position": [
+        880,
+        880
+      ],
+      "parameters": {
+        "method": "POST",
+        "url": "http://waha:3000/api/sendText",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendHeaders": true,
+        "specifyHeaders": "json",
+        "jsonHeaders": "{\"Content-Type\": \"application/json\"}",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ (() => { const d = $('Montar Falha').item.json; return JSON.stringify({ session: '<WAHA_SESSION>', chatId: '<TELEFONE_HAMILTON>@c.us', text: '⚠️ WF01b-API: a mensagem para ' + d.negocio + ' (+' + d.ev.from + ') não foi entregue (' + d.ev.erro_codigo + ' ' + d.ev.erro_titulo + ').' + (d.sem_whatsapp ? '\\nLead marcado como sem WhatsApp e descartado.' : '') }); })() }}",
+        "options": {}
+      },
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "278bJV2LnxY8OmdN",
+          "name": "WAHA CRM OAMG - API Key"
+        }
+      }
+    },
+    {
+      "id": "b-extr-st",
+      "name": "Extrair Entregue/Lido",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        -660,
+        300
+      ],
+      "parameters": {
+        "jsCode": "// O CRM transforma delivered/read em 'sent'. Aqui gravamos o status real depois do repasse.\nconst body = $('Meta Webhook POST').first().json.body || {};\nconst out = [];\nif (body.object !== 'whatsapp_business_account') return [];\nfor (const e of body.entry || []) for (const ch of e.changes || []) {\n  if (ch.field !== 'messages') continue;\n  const v = ch.value || {};\n  if (v.metadata && v.metadata.phone_number_id && String(v.metadata.phone_number_id) !== '<META_PHONE_NUMBER_ID>') continue;\n  for (const s of v.statuses || []) {\n    if (s.status !== 'delivered' && s.status !== 'read') continue;\n    const quando = new Date(Number(s.timestamp || 0) * 1000 || Date.now()).toISOString();\n    const patch = s.status === 'read' ? { status: 'read', ack: 3, read_at: quando } : { status: 'delivered', ack: 2, delivered_at: quando };\n    // 'delivered' não rebaixa mensagem já lida\n    const filtro = s.status === 'read' ? 'neq.failed' : 'not.in.(failed,read)';\n    out.push({ json: { wamid: s.id, filtro, patch } });\n  }\n}\nreturn out;"
+      }
+    },
+    {
+      "id": "b-grava-st",
+      "name": "Gravar Entregue/Lido (CRM)",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        -440,
+        300
+      ],
+      "parameters": {
+        "method": "PATCH",
+        "url": "https://<SUPABASE_PROJECT_REF>.supabase.co/rest/v1/messages",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendQuery": true,
+        "specifyQuery": "json",
+        "jsonQuery": "={{ JSON.stringify({ external_id: 'eq.' + $json.wamid, direction: 'eq.outbound', status: $json.filtro }) }}",
+        "sendHeaders": true,
+        "specifyHeaders": "json",
+        "jsonHeaders": "{\"apikey\": \"<SUPABASE_ANON_KEY>\", \"Content-Type\": \"application/json\", \"Prefer\": \"return=minimal\"}",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify($json.patch) }}",
+        "options": {}
+      },
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "hLo1AcqYC7KJlPzN",
+          "name": "Supabase CRM OAMG - Service Role (Authorization)"
+        }
+      },
+      "onError": "continueRegularOutput"
+    },
+    {
+      "id": "e1b93734-8875-47af-a8b5-81ba2e5018d9",
+      "name": "IF - Botão de Verdade?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2,
+      "position": [
+        330,
+        300
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose",
+            "version": 1
+          },
+          "conditions": [
+            {
+              "id": "b-bv",
+              "leftValue": "={{ $('Decidir Resposta').first().json.escrito === true }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "false",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "f6831cd8-9ee1-4b1b-a2c2-3de1b12336af",
+      "name": "IF - Sim Escrito Ignorado?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2,
+      "position": [
+        220,
+        600
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose",
+            "version": 1
+          },
+          "conditions": [
+            {
+              "id": "b-sei",
+              "leftValue": "={{ $json.escrito === true }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      }
+    }
+  ],
+  "connections": {
+    "Meta Webhook GET": {
+      "main": [
+        [
+          {
+            "node": "IF - Token Confere?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "IF - Token Confere?": {
+      "main": [
+        [
+          {
+            "node": "Responder Challenge",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Responder 403",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Meta Webhook POST": {
+      "main": [
+        [
+          {
+            "node": "Repassar ao CRM",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "Extrair Eventos",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Extrair Eventos": {
+      "main": [
+        [
+          {
+            "node": "IF - É Clique?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "IF - É Clique?": {
+      "main": [
+        [
+          {
+            "node": "Buscar Lead pelo Envio",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "IF - É Texto?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Buscar Lead pelo Envio": {
+      "main": [
+        [
+          {
+            "node": "Decidir Resposta",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Decidir Resposta": {
+      "main": [
+        [
+          {
+            "node": "IF - Responder?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "IF - Responder?": {
+      "main": [
+        [
+          {
+            "node": "CRM - Abrir Conversa",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "IF - Sim Escrito Ignorado?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "CRM - Registrar Clique": {
+      "main": [
+        [
+          {
+            "node": "Separar Mensagens",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Separar Mensagens": {
+      "main": [
+        [
+          {
+            "node": "Meta - Enviar Texto",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Meta - Enviar Texto": {
+      "main": [
+        [
+          {
+            "node": "CRM - Registrar Resposta",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "CRM - Registrar Resposta": {
+      "main": [
+        [
+          {
+            "node": "Resumo",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Resumo": {
+      "main": [
+        [
+          {
+            "node": "Atualizar Lead (CRM)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Atualizar Lead (CRM)": {
+      "main": [
+        [
+          {
+            "node": "CRM - Marcar Conversa",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "CRM - Marcar Conversa": {
+      "main": [
+        [
+          {
+            "node": "Avisar Hamilton - Clique (WAHA)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "IF - É Texto?": {
+      "main": [
+        [
+          {
+            "node": "Buscar Lead pelo Telefone",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "IF - É Falha?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Buscar Lead pelo Telefone": {
+      "main": [
+        [
+          {
+            "node": "Lead da API?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Lead da API?": {
+      "main": [
+        [
+          {
+            "node": "IF - Lead da API?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "IF - Lead da API?": {
+      "main": [
+        [
+          {
+            "node": "Marcar Respondeu (CRM)",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        []
+      ]
+    },
+    "Marcar Respondeu (CRM)": {
+      "main": [
+        [
+          {
+            "node": "Avisar Hamilton - Texto (WAHA)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "IF - É Falha?": {
+      "main": [
+        [
+          {
+            "node": "Buscar Lead pela Falha",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        []
+      ]
+    },
+    "Buscar Lead pela Falha": {
+      "main": [
+        [
+          {
+            "node": "Montar Falha",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Montar Falha": {
+      "main": [
+        [
+          {
+            "node": "IF - Lead da Falha?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "IF - Lead da Falha?": {
+      "main": [
+        [
+          {
+            "node": "Marcar Falha (CRM)",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        []
+      ]
+    },
+    "Marcar Falha (CRM)": {
+      "main": [
+        [
+          {
+            "node": "Avisar Hamilton - Falha (WAHA)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Repassar ao CRM": {
+      "main": [
+        [
+          {
+            "node": "Extrair Entregue/Lido",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Extrair Entregue/Lido": {
+      "main": [
+        [
+          {
+            "node": "Gravar Entregue/Lido (CRM)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "CRM - Abrir Conversa": {
+      "main": [
+        [
+          {
+            "node": "IF - Botão de Verdade?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "IF - Botão de Verdade?": {
+      "main": [
+        [
+          {
+            "node": "CRM - Registrar Clique",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Separar Mensagens",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "IF - Sim Escrito Ignorado?": {
+      "main": [
+        [
+          {
+            "node": "Buscar Lead pelo Telefone",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "saveManualExecutions": true,
+    "timezone": "America/Sao_Paulo",
+    "executionOrder": "v1",
+    "availableInMCP": true
+  },
+  "meta": {
+    "exportado_em": "2026-12-14",
+    "ativo": true
+  }
+}

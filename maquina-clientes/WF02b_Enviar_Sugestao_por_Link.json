@@ -39,13 +39,13 @@
         "jsonHeaders": "{\"apikey\": \"<SUPABASE_ANON_KEY>\"}",
         "options": {}
       },
-      "alwaysOutputData": true,
       "credentials": {
         "httpHeaderAuth": {
           "id": "hLo1AcqYC7KJlPzN",
           "name": "Supabase CRM OAMG - Service Role (Authorization)"
         }
-      }
+      },
+      "alwaysOutputData": true
     },
     {
       "id": "91091f48-115b-478e-99cd-d8fb4f740da8",
@@ -68,14 +68,14 @@
         "jsonHeaders": "{\"apikey\": \"<SUPABASE_ANON_KEY>\"}",
         "options": {}
       },
-      "alwaysOutputData": true,
-      "onError": "continueRegularOutput",
       "credentials": {
         "httpHeaderAuth": {
           "id": "hLo1AcqYC7KJlPzN",
           "name": "Supabase CRM OAMG - Service Role (Authorization)"
         }
-      }
+      },
+      "alwaysOutputData": true,
+      "onError": "continueRegularOutput"
     },
     {
       "id": "2452a9a0-6bc9-4c3f-b19c-5765a9a7021c",
@@ -152,13 +152,13 @@
         "jsonHeaders": "{\"apikey\": \"<SUPABASE_ANON_KEY>\"}",
         "options": {}
       },
-      "alwaysOutputData": true,
       "credentials": {
         "httpHeaderAuth": {
           "id": "hLo1AcqYC7KJlPzN",
           "name": "Supabase CRM OAMG - Service Role (Authorization)"
         }
-      }
+      },
+      "alwaysOutputData": true
     },
     {
       "id": "444c0592-7daf-4611-ab7e-1980c3889965",
@@ -255,13 +255,13 @@
         "jsonBody": "={{ (() => { const v = $(\"Validar Envio\").first().json; const p = v.p; return JSON.stringify({ organization_id: \"<ORGANIZATION_ID>\", conversation_id: p.conversation_id, channel_session_id: p.channel_session_id, contact_id: p.contact_id, type: \"text\", direction: \"outbound\", status: \"sent\", body: v.texto, external_id: String($json.id || ($json.key && $json.key.id) || $json.messageId || \"\"), sent_via: \"automation\" }); })() }}",
         "options": {}
       },
-      "onError": "continueRegularOutput",
       "credentials": {
         "httpHeaderAuth": {
           "id": "hLo1AcqYC7KJlPzN",
           "name": "Supabase CRM OAMG - Service Role (Authorization)"
         }
-      }
+      },
+      "onError": "continueRegularOutput"
     },
     {
       "id": "a785b028-5c78-435f-87e9-eaffa608c25d",
@@ -499,11 +499,11 @@
     }
   },
   "settings": {
-    "executionOrder": "v1"
+    "executionOrder": "v1",
+    "availableInMCP": true
   },
   "meta": {
-    "exportado_em": "2026-11-11",
-    "n8n_workflow_id": "1NhNJCQ3iAgYhNnN",
-    "versao_ativa": "078c8f7b-13d8-43cd-917e-4ff98ac4f5d2"
+    "exportado_em": "2026-12-14",
+    "ativo": true
   }
 }
